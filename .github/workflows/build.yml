@@ -8,6 +8,8 @@ jobs:
         with: {distribution: temurin, java-version: '17'}
       - uses: gradle/actions/setup-gradle@v4
         with: {gradle-version: '8.7'}
+      - uses: actions/cache@v4
+        with: {path: ~/.android/debug.keystore, key: chave-runas}
       - name: Criar projeto
         run: |
           mkdir -p app/src/main/java/pt/runas
@@ -25,7 +27,7 @@ jobs:
           android {
               namespace 'pt.runas'
               compileSdk 34
-              defaultConfig { applicationId 'pt.runas'; minSdk 26; targetSdk 34; versionCode 2; versionName '0.2' }
+              defaultConfig { applicationId 'pt.runas'; minSdk 26; targetSdk 34; versionCode 6; versionName '0.6' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -56,14 +58,39 @@ jobs:
           import android.net.Uri;
           import android.os.Bundle;
           import android.provider.Settings;
-          import android.widget.Button;
+          import android.widget.*;
+          import java.util.*;
 
           public class MainActivity extends Activity {
               @Override protected void onCreate(Bundle b) {
                   super.onCreate(b);
                   Button start = new Button(this);
                   start.setText("Iniciar botão flutuante");
-                  setContentView(start);
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setPadding(40, 90, 40, 40);
+                  Button share = new Button(this);
+                  share.setText("Partilhar resumo");
+                  info = new TextView(this);
+                  info.setTextSize(16);
+                  box.addView(start);
+                  box.addView(share);
+                  box.addView(info);
+                  Button wipe = new Button(this);
+                  wipe.setText("Limpar base (toque longo)");
+                  wipe.setOnLongClickListener(v -> {
+                      getSharedPreferences("db", 0).edit().clear().apply();
+                      getSharedPreferences("mobs", 0).edit().clear().apply();
+                      recreate();
+                      return true;
+                  });
+                  box.addView(wipe, 2);
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.addView(box);
+                  setContentView(scroll);
+                  share.setOnClickListener(v -> startActivity(Intent.createChooser(
+                      new Intent(Intent.ACTION_SEND).setType("text/plain")
+                          .putExtra(Intent.EXTRA_TEXT, info.getText().toString()), "Partilhar")));
                   start.setOnClickListener(v -> {
                       if (!Settings.canDrawOverlays(this)) {
                           startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
@@ -73,6 +100,75 @@ jobs:
                       startActivityForResult(getSystemService(MediaProjectionManager.class)
                           .createScreenCaptureIntent(), 1);
                   });
+              }
+
+              TextView info;
+
+              // cada melhoria até +12 soma, em média, cerca de 5,7 pontos
+              static double potential(String[] f) {
+                  int left = Math.max(0, 4 - Integer.parseInt(f[2]) / 3);
+                  return Double.parseDouble(f[3]) + left * 0.16 / 2.8 * 100;
+              }
+
+              @Override protected void onResume() {
+                  super.onResume();
+                  List<Double> effs = new ArrayList<>();
+                  List<String[]> weak = new ArrayList<>();
+                  int[] total = new int[7], good = new int[7];
+                  Map<String, Integer> sets = new TreeMap<>();
+                  for (Object o : getSharedPreferences("db", 0).getAll().values()) {
+                      String[] f = o.toString().split(";");
+                      int slot = Integer.parseInt(f[1]), level = Integer.parseInt(f[2]);
+                      double e = Double.parseDouble(f[3]);
+                      if (slot < 1 || slot > 6) continue;
+                      total[slot]++;
+                      sets.merge(f[0], 1, Integer::sum);
+                      weak.add(f);
+                      if (level < 12) continue;
+                                            effs.add(e);
+                      if (e >= 70) good[slot]++;
+                  }
+                  effs.sort(Collections.reverseOrder());
+                  int n = Math.min(36, effs.size()), worst = 1;
+                  double avg = 0;
+                  for (int i = 0; i < n; i++) avg += effs.get(i) / n;
+                  StringBuilder s = new StringBuilder();
+                  if (n < 36) s.append("Nível provisório: faltam runas +12 (").append(n).append("/36)\n");
+                  if (n > 0) s.append(String.format("Média das melhores: %.1f%%\nNível: %s\n", avg,
+                      avg >= 80 ? "Topo" : avg >= 72 ? "Avançado" : avg >= 64 ? "Intermédio" : "Inicial"));
+                  s.append("\nPor slot (total / boas):\n");
+                  for (int i = 1; i <= 6; i++) {
+                      s.append("Slot ").append(i).append(": ").append(total[i]).append(" / ").append(good[i]).append("\n");
+                      if (good[i] < good[worst]) worst = i;
+                  }
+                  s.append("\nPrioridade: runas para o slot ").append(worst).append("\n\nSets: ").append(sets);
+                  weak.sort((x, y) -> Double.compare(potential(y), potential(x)));
+                  String[] groups = {"MELHORAR até +12", "GUARDAR", "USAR POR AGORA", "APAGAR"};
+                  for (String g : groups) {
+                      StringBuilder part = new StringBuilder();
+                      int count = 0;
+                      for (String[] f : weak) {
+                          double p = potential(f);
+                          String stats = f.length > 4 ? f[4] : "";
+                          int slot = Integer.parseInt(f[1]);
+                          String main = stats.startsWith("Principal") ? stats.split(",")[0] : "";
+                          boolean flat = slot % 2 == 0 && !main.isEmpty() && !main.contains("%") && !main.contains("VEL");
+                          boolean done = Integer.parseInt(f[2]) >= 12;
+                          String cat = flat || p < 45 ? groups[3] : p < 60 ? groups[2] : done ? groups[1] : groups[0];
+                          if (!cat.equals(g)) continue;
+                          count++;
+                          part.append(String.format("\n%s slot %s +%s: %.0f%%", f[0], f[1], f[2], Double.parseDouble(f[3])));
+                          if (!done) part.append(String.format(" (potencial %.0f%%)", p));
+                          if (flat) part.append(" principal sem %");
+                          part.append("\n").append(stats).append("\n");
+                      }
+                      s.append("\n\n=== ").append(g).append(": ").append(count).append(" ===\n").append(part);
+                  }
+                  Map<String, ?> mobs = new TreeMap<>(getSharedPreferences("mobs", 0).getAll());
+                  StringBuilder list = new StringBuilder("MONSTROS: " + mobs.size() + "\n");
+                  for (Map.Entry<String, ?> m : mobs.entrySet())
+                      list.append(m.getKey()).append(" Lv.").append(m.getValue()).append("\n");
+                  info.setText(list.append("\n").append(s));
               }
 
               @Override protected void onActivityResult(int req, int res, Intent data) {
@@ -107,7 +203,15 @@ jobs:
 
           public class Overlay extends Service {
               WindowManager wm;
-              Button button;
+              Button button, auto;
+              boolean on;
+              final Runnable loop = new Runnable() {
+                  @Override public void run() {
+                      if (!on) return;
+                      capture();
+                      ui.postDelayed(this, 3000);
+                  }
+              };
               TextView panel;
               MediaProjection projection;
               VirtualDisplay display;
@@ -150,11 +254,20 @@ jobs:
                   button.setOnClickListener(v -> capture());
                   button.setOnLongClickListener(v -> { stopSelf(); return true; });
                   wm.addView(button, params(Gravity.BOTTOM | Gravity.START));
+                  auto = new Button(this);
+                  auto.setText("AUTO");
+                  auto.setOnClickListener(v -> {
+                      on = !on;
+                      auto.setText(on ? "A LER" : "AUTO");
+                      ui.removeCallbacks(loop);
+                      if (on) loop.run();
+                  });
+                  wm.addView(auto, params(Gravity.BOTTOM | Gravity.END));
                   return START_NOT_STICKY;
               }
 
               void capture() {
-                  button.setVisibility(View.INVISIBLE);
+                  if (!on) button.setVisibility(View.INVISIBLE);
                   panel.setVisibility(View.GONE);
                   DisplayMetrics m = new DisplayMetrics();
                   wm.getDefaultDisplay().getRealMetrics(m);
@@ -180,14 +293,17 @@ jobs:
               void read(int w, int h) {
                   Image img = reader.acquireLatestImage();
                   button.setVisibility(View.VISIBLE);
-                  if (img == null) { show("Sem imagem, tenta outra vez."); return; }
+                  if (img == null) { if (!on) show("Sem imagem, tenta outra vez."); return; }
                   Image.Plane p = img.getPlanes()[0];
                   Bitmap full = Bitmap.createBitmap(p.getRowStride() / p.getPixelStride(), h, Bitmap.Config.ARGB_8888);
                   full.copyPixelsFromBuffer(p.getBuffer());
                   img.close();
                   TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
                       .process(InputImage.fromBitmap(Bitmap.createBitmap(full, 0, 0, w, h), 0))
-                      .addOnSuccessListener(t -> show(analyse(t, h)))
+                      .addOnSuccessListener(t -> {
+                          String result = analyse(t, h);
+                          if (!on) show(result);
+                      })
                       .addOnFailureListener(e -> show("Erro: " + e.getMessage()));
               }
 
@@ -200,6 +316,18 @@ jobs:
                   List<Text.Line> lines = new ArrayList<>();
                   for (Text.TextBlock bl : text.getTextBlocks()) lines.addAll(bl.getLines());
                   lines.sort(Comparator.comparingInt(l -> l.getBoundingBox().top));
+                  String mob = null;
+                  Pattern who = Pattern.compile("(?i)lv\\.?\\s*(\\d{1,2})\\s+(\\p{L}[\\p{L} '()-]+)");
+                  for (Text.Line l : lines) {
+                      Rect r = l.getBoundingBox();
+                      Matcher m = who.matcher(l.getText());
+                      if (r.top < h * 0.2 && r.left < h * 0.7 && m.find()) {
+                          mob = m.group(2).trim() + " (Lv." + m.group(1) + ")";
+                          getSharedPreferences("mobs", 0).edit()
+                              .putString(m.group(2).trim(), m.group(1)).apply();
+                          break;
+                      }
+                  }
                   Pattern title = Pattern.compile("(?:\\+\\s*(\\d+))?\\s*runa\\s+(\\w+)\\s*\\((\\d)\\)");
                   Rect head = null;
                   String name = "";
@@ -213,12 +341,14 @@ jobs:
                           break;
                       }
                   }
-                  if (head == null) return "Não encontrei nenhuma runa aberta.";
+                  if (head == null) return mob != null ? "Monstro gravado: " + mob
+                      : "Não encontrei runa nem monstro.";
 
                   Pattern stat = Pattern.compile("(hp|atq|def|vel|taxa crit|dano crit|res|precisao)\\.?\\s*\\+\\s*(\\d+.*)");
                   StringBuilder s = new StringBuilder(name + "\n");
                   double sum = 0;
                   int subs = 0;
+                  StringBuilder id = new StringBuilder(name.substring(0, name.indexOf(')')));
                   for (Text.Line l : lines) {
                       Rect r = l.getBoundingBox();
                       if (r.top <= head.bottom || r.top > head.bottom + h * 0.45
@@ -230,6 +360,7 @@ jobs:
                       // o atributo principal está à direita do ícone
                       if (r.left > head.centerX() - h * 0.27) {
                           s.append("Principal: ").append(l.getText()).append("\n");
+                          id.append(m.group(1));
                           continue;
                       }
                       String key = m.group(1);
@@ -237,6 +368,7 @@ jobs:
                       Matcher n = Pattern.compile("\\d+").matcher(m.group(2));
                       while (n.find()) value += Integer.parseInt(n.group());
                       boolean pct = m.group(2).contains("%");
+                      id.append('|').append(key).append(pct);
                       s.append("• ").append(l.getText()).append("\n");
                       double max = 8, weight = 1;
                       if (key.equals("vel") || key.equals("taxa crit")) max = 6;
@@ -248,15 +380,21 @@ jobs:
                   }
                   if (subs == 0) return s + "Não li os sub-atributos.";
                   double eff = (1 + sum) / 2.8 * 100;
-                  String verdict = level < 12 ? "Sobe até +12 antes de decidir."
-                      : eff >= 80 ? "Excelente, guarda."
-                      : eff >= 70 ? "Boa, guarda."
-                      : eff >= 60 ? "Mediana."
-                      : "Fraca, podes vender.";
+                  getSharedPreferences("db", 0).edit().putString(id.toString(),
+                      name.split(" ")[0] + ";" + name.charAt(name.indexOf("slot ") + 5) + ";" + level + ";" + eff + ";"
+                      + s.substring(name.length() + 1).replace("\n", ", ").replace(";", "")).apply();
+                  if (on) auto.setText("A LER " + getSharedPreferences("db", 0).getAll().size());
+                  double pot = eff + Math.max(0, 4 - level / 3) * 0.16 / 2.8 * 100;
+                  String verdict = pot < 45 ? "Apagar."
+                      : pot < 60 ? "Usar por agora."
+                      : level < 12 ? String.format("Melhorar (potencial %.0f%%).", pot)
+                      : "Guardar.";
                   return s + String.format("Eficiência: %.1f%% (%d subs)\n%s", eff, subs, verdict);
               }
 
               @Override public void onDestroy() {
+                  on = false;
+                  if (auto != null) wm.removeView(auto);
                   if (button != null) wm.removeView(button);
                   if (panel != null) wm.removeView(panel);
                   if (display != null) display.release();
