@@ -1,0 +1,168 @@
+name: APK
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with: {distribution: temurin, java-version: '17'}
+      - uses: gradle/actions/setup-gradle@v4
+        with: {gradle-version: '8.7'}
+      - name: Criar projeto
+        run: |
+          mkdir -p app/src/main/java/pt/runas
+
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          include ':app'
+          EOF
+
+          echo "android.useAndroidX=true" > gradle.properties
+
+          cat > app/build.gradle <<'EOF'
+          plugins { id 'com.android.application' version '8.5.2' }
+          android {
+              namespace 'pt.runas'
+              compileSdk 34
+              defaultConfig { applicationId 'pt.runas'; minSdk 26; targetSdk 34; versionCode 1; versionName '0.1' }
+          }
+          dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
+          EOF
+
+          cat > app/src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <application android:label="Runas SW" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+              <activity android:name=".MainActivity" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+            </application>
+          </manifest>
+          EOF
+
+          cat > app/src/main/java/pt/runas/MainActivity.java <<'EOF'
+          package pt.runas;
+
+          import android.app.Activity;
+          import android.content.Intent;
+          import android.graphics.Rect;
+          import android.os.Bundle;
+          import android.widget.*;
+          import com.google.mlkit.vision.common.InputImage;
+          import com.google.mlkit.vision.text.Text;
+          import com.google.mlkit.vision.text.TextRecognition;
+          import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
+          import java.text.Normalizer;
+          import java.util.*;
+          import java.util.regex.*;
+
+          public class MainActivity extends Activity {
+              TextView out;
+
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  LinearLayout box = new LinearLayout(this);
+                  box.setOrientation(LinearLayout.VERTICAL);
+                  box.setPadding(48, 96, 48, 48);
+                  Button pick = new Button(this);
+                  pick.setText("Escolher screenshot");
+                  out = new TextView(this);
+                  out.setTextSize(18);
+                  box.addView(pick);
+                  box.addView(out);
+                  ScrollView scroll = new ScrollView(this);
+                  scroll.addView(box);
+                  setContentView(scroll);
+                  pick.setOnClickListener(v -> startActivityForResult(
+                      new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 1));
+              }
+
+              @Override protected void onActivityResult(int req, int res, Intent data) {
+                  if (res != RESULT_OK || data == null) return;
+                  out.setText("A ler...");
+                  try {
+                      InputImage img = InputImage.fromFilePath(this, data.getData());
+                      TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                          .process(img)
+                          .addOnSuccessListener(t -> out.setText(analyse(t, img.getHeight())))
+                          .addOnFailureListener(e -> out.setText("Erro: " + e.getMessage()));
+                  } catch (Exception e) {
+                      out.setText("Erro: " + e.getMessage());
+                  }
+              }
+
+              static String clean(String s) {
+                  return Normalizer.normalize(s, Normalizer.Form.NFD)
+                      .replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT);
+              }
+
+              String analyse(Text text, int h) {
+                  List<Text.Line> lines = new ArrayList<>();
+                  for (Text.TextBlock bl : text.getTextBlocks()) lines.addAll(bl.getLines());
+                  lines.sort(Comparator.comparingInt(l -> l.getBoundingBox().top));
+
+                  Pattern title = Pattern.compile("(?:\\+\\s*(\\d+))?\\s*(?:runa\\s+)(\\w+)\\s*\\((\\d)\\)");
+                  Rect head = null;
+                  String name = "";
+                  int level = 0;
+                  for (Text.Line l : lines) {
+                      Matcher m = title.matcher(clean(l.getText()));
+                      if (m.find()) {
+                          head = l.getBoundingBox();
+                          level = m.group(1) == null ? 0 : Integer.parseInt(m.group(1));
+                          name = m.group(2).toUpperCase() + " (slot " + m.group(3) + ") +" + level;
+                          break;
+                      }
+                  }
+                  if (head == null) return "Não encontrei o título da runa. Abre a janela da runa sem avisos por cima.";
+
+                  Pattern stat = Pattern.compile("(hp|atq|def|vel|taxa crit|dano crit|res|precisao)\\.?\\s*\\+\\s*(\\d+.*)");
+                  StringBuilder s = new StringBuilder(name + "\n\n");
+                  boolean main = true;
+                  double sum = 0;
+                  int subs = 0;
+                  for (Text.Line l : lines) {
+                      Rect r = l.getBoundingBox();
+                      // só a janela da runa, para ignorar os atributos do monstro
+                      if (r.top <= head.bottom || r.top > head.bottom + h * 0.45
+                          || r.left < head.centerX() - h * 0.42 || r.left > head.centerX() + h * 0.15) continue;
+                      String line = clean(l.getText());
+                      if (line.contains("set")) break;
+                      Matcher m = stat.matcher(line);
+                      if (!m.find()) continue;
+                      String key = m.group(1);
+                      int value = 0;
+                      Matcher n = Pattern.compile("\\d+").matcher(m.group(2));
+                      while (n.find()) value += Integer.parseInt(n.group());
+                      boolean pct = m.group(2).contains("%");
+                      s.append(main ? "Principal: " : "• ").append(l.getText()).append("\n");
+                      if (main) { main = false; continue; }
+                      // valor máximo de um roll numa runa 6★
+                      double max = 8, weight = 1;
+                      if (key.equals("vel") || key.equals("taxa crit")) max = 6;
+                      else if (key.equals("dano crit")) max = 7;
+                      else if (!pct && key.equals("hp")) { max = 375; weight = 0.5; }
+                      else if (!pct && (key.equals("atq") || key.equals("def"))) { max = 20; weight = 0.5; }
+                      sum += weight * value / (max * 5);
+                      subs++;
+                  }
+                  if (subs == 0) return s + "\nNão consegui ler os sub-atributos.";
+
+                  double eff = (1 + sum) / 2.8 * 100;
+                  String verdict = level < 12 ? "Sobe até +12 antes de decidir."
+                      : eff >= 80 ? "Excelente, guarda."
+                      : eff >= 70 ? "Boa, guarda."
+                      : eff >= 60 ? "Mediana, só se precisares."
+                      : "Fraca, podes vender.";
+                  return s + String.format("\nEficiência (6★): %.1f%%\n%s", eff, verdict);
+              }
+          }
+          EOF
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: runas-apk
+          path: app/build/outputs/apk/debug/app-debug.apk
