@@ -27,7 +27,7 @@ jobs:
           android {
               namespace 'pt.runas'
               compileSdk 34
-              defaultConfig { applicationId 'pt.runas'; minSdk 26; targetSdk 34; versionCode 26; versionName '3.7' }
+              defaultConfig { applicationId 'pt.runas'; minSdk 26; targetSdk 34; versionCode 27; versionName '3.8' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -1435,14 +1435,11 @@ jobs:
               @Override public void onDestroy() {
                   on = false;
                   rollMode = false;
-                  busy = ;
+                  busy = false;
                   ui.removeCallbacks(loop);
                   ui.removeCallbacks(rollLoop);
-                  ui.
-          (null);
+                  ui.removeCallbacksAndMessages(null);
                   try { if (controls != null && wm != null) wm.removeView(controls); } catch (Exception ignored) {}
-                  try { if (auto != null && wm != null && controls == null) wm.removeView(auto); } catch (Exception ignored) {}
-                  try { if (rollBtn != null && wm != null && controls == null) wm.removeView(rollBtn); } catch (Exception ignored) {}
                   try { if (panel != null && wm != null) wm.removeView(panel); } catch (Exception ignored) {}
                   try { if (display != null) display.release(); } catch (Exception ignored) {}
                   try { if (reader != null) reader.close(); } catch (Exception ignored) {}
