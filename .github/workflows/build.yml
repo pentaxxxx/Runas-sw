@@ -25,13 +25,16 @@ jobs:
           android {
               namespace 'pt.runas'
               compileSdk 34
-              defaultConfig { applicationId 'pt.runas'; minSdk 26; targetSdk 34; versionCode 1; versionName '0.1' }
+              defaultConfig { applicationId 'pt.runas'; minSdk 26; targetSdk 34; versionCode 2; versionName '0.2' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
 
           cat > app/src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
+            <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
             <application android:label="Runas SW" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
               <activity android:name=".MainActivity" android:exported="true">
                 <intent-filter>
@@ -39,6 +42,7 @@ jobs:
                   <category android:name="android.intent.category.LAUNCHER"/>
                 </intent-filter>
               </activity>
+              <service android:name=".Overlay" android:foregroundServiceType="mediaProjection"/>
             </application>
           </manifest>
           EOF
@@ -48,50 +52,143 @@ jobs:
 
           import android.app.Activity;
           import android.content.Intent;
-          import android.graphics.Rect;
+          import android.media.projection.MediaProjectionManager;
+          import android.net.Uri;
           import android.os.Bundle;
+          import android.provider.Settings;
+          import android.widget.Button;
+
+          public class MainActivity extends Activity {
+              @Override protected void onCreate(Bundle b) {
+                  super.onCreate(b);
+                  Button start = new Button(this);
+                  start.setText("Iniciar botão flutuante");
+                  setContentView(start);
+                  start.setOnClickListener(v -> {
+                      if (!Settings.canDrawOverlays(this)) {
+                          startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                              Uri.parse("package:" + getPackageName())));
+                          return;
+                      }
+                      startActivityForResult(getSystemService(MediaProjectionManager.class)
+                          .createScreenCaptureIntent(), 1);
+                  });
+              }
+
+              @Override protected void onActivityResult(int req, int res, Intent data) {
+                  if (res != RESULT_OK || data == null) return;
+                  startForegroundService(new Intent(this, Overlay.class)
+                      .putExtra("code", res).putExtra("data", data));
+                  moveTaskToBack(true);
+              }
+          }
+          EOF
+
+          cat > app/src/main/java/pt/runas/Overlay.java <<'EOF'
+          package pt.runas;
+
+          import android.app.*;
+          import android.content.Intent;
+          import android.graphics.*;
+          import android.hardware.display.VirtualDisplay;
+          import android.media.Image;
+          import android.media.ImageReader;
+          import android.media.projection.*;
+          import android.os.*;
+          import android.util.DisplayMetrics;
+          import android.view.*;
           import android.widget.*;
           import com.google.mlkit.vision.common.InputImage;
-          import com.google.mlkit.vision.text.Text;
-          import com.google.mlkit.vision.text.TextRecognition;
+          import com.google.mlkit.vision.text.*;
           import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
           import java.text.Normalizer;
           import java.util.*;
           import java.util.regex.*;
 
-          public class MainActivity extends Activity {
-              TextView out;
+          public class Overlay extends Service {
+              WindowManager wm;
+              Button button;
+              TextView panel;
+              MediaProjection projection;
+              VirtualDisplay display;
+              ImageReader reader;
+              final Handler ui = new Handler(Looper.getMainLooper());
 
-              @Override protected void onCreate(Bundle b) {
-                  super.onCreate(b);
-                  LinearLayout box = new LinearLayout(this);
-                  box.setOrientation(LinearLayout.VERTICAL);
-                  box.setPadding(48, 96, 48, 48);
-                  Button pick = new Button(this);
-                  pick.setText("Escolher screenshot");
-                  out = new TextView(this);
-                  out.setTextSize(18);
-                  box.addView(pick);
-                  box.addView(out);
-                  ScrollView scroll = new ScrollView(this);
-                  scroll.addView(box);
-                  setContentView(scroll);
-                  pick.setOnClickListener(v -> startActivityForResult(
-                      new Intent(Intent.ACTION_GET_CONTENT).setType("image/*"), 1));
+              @Override public IBinder onBind(Intent i) { return null; }
+
+              WindowManager.LayoutParams params(int gravity) {
+                  WindowManager.LayoutParams p = new WindowManager.LayoutParams(-2, -2,
+                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+                  p.gravity = gravity;
+                  return p;
               }
 
-              @Override protected void onActivityResult(int req, int res, Intent data) {
-                  if (res != RESULT_OK || data == null) return;
-                  out.setText("A ler...");
-                  try {
-                      InputImage img = InputImage.fromFilePath(this, data.getData());
-                      TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-                          .process(img)
-                          .addOnSuccessListener(t -> out.setText(analyse(t, img.getHeight())))
-                          .addOnFailureListener(e -> out.setText("Erro: " + e.getMessage()));
-                  } catch (Exception e) {
-                      out.setText("Erro: " + e.getMessage());
+              @Override public int onStartCommand(Intent i, int flags, int id) {
+                  if (i == null || projection != null) return START_NOT_STICKY;
+                  getSystemService(NotificationManager.class).createNotificationChannel(
+                      new NotificationChannel("r", "Runas", NotificationManager.IMPORTANCE_LOW));
+                  startForeground(1, new Notification.Builder(this, "r").setContentTitle("Runas SW ativo")
+                      .setSmallIcon(android.R.drawable.ic_menu_view).build());
+                  projection = getSystemService(MediaProjectionManager.class)
+                      .getMediaProjection(i.getIntExtra("code", 0), i.getParcelableExtra("data"));
+                  projection.registerCallback(new MediaProjection.Callback() {
+                      @Override public void onStop() { stopSelf(); }
+                  }, ui);
+
+                  wm = getSystemService(WindowManager.class);
+                  panel = new TextView(this);
+                  panel.setBackgroundColor(0xEE000000);
+                  panel.setTextColor(Color.WHITE);
+                  panel.setPadding(32, 24, 32, 24);
+                  panel.setVisibility(View.GONE);
+                  panel.setOnClickListener(v -> panel.setVisibility(View.GONE));
+                  wm.addView(panel, params(Gravity.TOP | Gravity.START));
+
+                  button = new Button(this);
+                  button.setText("RUNA");
+                  button.setOnClickListener(v -> capture());
+                  button.setOnLongClickListener(v -> { stopSelf(); return true; });
+                  wm.addView(button, params(Gravity.BOTTOM | Gravity.START));
+                  return START_NOT_STICKY;
+              }
+
+              void capture() {
+                  button.setVisibility(View.INVISIBLE);
+                  panel.setVisibility(View.GONE);
+                  DisplayMetrics m = new DisplayMetrics();
+                  wm.getDefaultDisplay().getRealMetrics(m);
+                  int w = m.widthPixels, h = m.heightPixels;
+                  ImageReader old = reader;
+                  reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2);
+                  if (display == null) {
+                      display = projection.createVirtualDisplay("runas", w, h, m.densityDpi, 16,
+                          reader.getSurface(), null, null);
+                  } else {
+                      display.resize(w, h, m.densityDpi);
+                      display.setSurface(reader.getSurface());
                   }
+                  if (old != null) old.close();
+                  ui.postDelayed(() -> read(w, h), 700);
+              }
+
+              void show(String s) {
+                  panel.setText(s + "\n(toca para fechar)");
+                  panel.setVisibility(View.VISIBLE);
+              }
+
+              void read(int w, int h) {
+                  Image img = reader.acquireLatestImage();
+                  button.setVisibility(View.VISIBLE);
+                  if (img == null) { show("Sem imagem, tenta outra vez."); return; }
+                  Image.Plane p = img.getPlanes()[0];
+                  Bitmap full = Bitmap.createBitmap(p.getRowStride() / p.getPixelStride(), h, Bitmap.Config.ARGB_8888);
+                  full.copyPixelsFromBuffer(p.getBuffer());
+                  img.close();
+                  TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+                      .process(InputImage.fromBitmap(Bitmap.createBitmap(full, 0, 0, w, h), 0))
+                      .addOnSuccessListener(t -> show(analyse(t, h)))
+                      .addOnFailureListener(e -> show("Erro: " + e.getMessage()));
               }
 
               static String clean(String s) {
@@ -103,8 +200,7 @@ jobs:
                   List<Text.Line> lines = new ArrayList<>();
                   for (Text.TextBlock bl : text.getTextBlocks()) lines.addAll(bl.getLines());
                   lines.sort(Comparator.comparingInt(l -> l.getBoundingBox().top));
-
-                  Pattern title = Pattern.compile("(?:\\+\\s*(\\d+))?\\s*(?:runa\\s+)(\\w+)\\s*\\((\\d)\\)");
+                  Pattern title = Pattern.compile("(?:\\+\\s*(\\d+))?\\s*runa\\s+(\\w+)\\s*\\((\\d)\\)");
                   Rect head = null;
                   String name = "";
                   int level = 0;
@@ -117,30 +213,31 @@ jobs:
                           break;
                       }
                   }
-                  if (head == null) return "Não encontrei o título da runa. Abre a janela da runa sem avisos por cima.";
+                  if (head == null) return "Não encontrei nenhuma runa aberta.";
 
                   Pattern stat = Pattern.compile("(hp|atq|def|vel|taxa crit|dano crit|res|precisao)\\.?\\s*\\+\\s*(\\d+.*)");
-                  StringBuilder s = new StringBuilder(name + "\n\n");
-                  boolean main = true;
+                  StringBuilder s = new StringBuilder(name + "\n");
                   double sum = 0;
                   int subs = 0;
                   for (Text.Line l : lines) {
                       Rect r = l.getBoundingBox();
-                      // só a janela da runa, para ignorar os atributos do monstro
                       if (r.top <= head.bottom || r.top > head.bottom + h * 0.45
                           || r.left < head.centerX() - h * 0.42 || r.left > head.centerX() + h * 0.15) continue;
                       String line = clean(l.getText());
                       if (line.contains("set")) break;
                       Matcher m = stat.matcher(line);
                       if (!m.find()) continue;
+                      // o atributo principal está à direita do ícone
+                      if (r.left > head.centerX() - h * 0.27) {
+                          s.append("Principal: ").append(l.getText()).append("\n");
+                          continue;
+                      }
                       String key = m.group(1);
                       int value = 0;
                       Matcher n = Pattern.compile("\\d+").matcher(m.group(2));
                       while (n.find()) value += Integer.parseInt(n.group());
                       boolean pct = m.group(2).contains("%");
-                      s.append(main ? "Principal: " : "• ").append(l.getText()).append("\n");
-                      if (main) { main = false; continue; }
-                      // valor máximo de um roll numa runa 6★
+                      s.append("• ").append(l.getText()).append("\n");
                       double max = 8, weight = 1;
                       if (key.equals("vel") || key.equals("taxa crit")) max = 6;
                       else if (key.equals("dano crit")) max = 7;
@@ -149,15 +246,21 @@ jobs:
                       sum += weight * value / (max * 5);
                       subs++;
                   }
-                  if (subs == 0) return s + "\nNão consegui ler os sub-atributos.";
-
+                  if (subs == 0) return s + "Não li os sub-atributos.";
                   double eff = (1 + sum) / 2.8 * 100;
                   String verdict = level < 12 ? "Sobe até +12 antes de decidir."
                       : eff >= 80 ? "Excelente, guarda."
                       : eff >= 70 ? "Boa, guarda."
-                      : eff >= 60 ? "Mediana, só se precisares."
+                      : eff >= 60 ? "Mediana."
                       : "Fraca, podes vender.";
-                  return s + String.format("\nEficiência (6★): %.1f%%\n%s", eff, verdict);
+                  return s + String.format("Eficiência: %.1f%% (%d subs)\n%s", eff, subs, verdict);
+              }
+
+              @Override public void onDestroy() {
+                  if (button != null) wm.removeView(button);
+                  if (panel != null) wm.removeView(panel);
+                  if (display != null) display.release();
+                  if (projection != null) projection.stop();
               }
           }
           EOF
