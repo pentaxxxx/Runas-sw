@@ -27,7 +27,7 @@ jobs:
           android {
               namespace 'pt.runas'
               compileSdk 34
-              defaultConfig { applicationId 'pt.runas'; minSdk 26; targetSdk 34; versionCode 8; versionName '0.8' }
+              defaultConfig { applicationId 'pt.runas'; minSdk 26; targetSdk 34; versionCode 11; versionName '1.1' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -82,6 +82,7 @@ jobs:
                   });
                   button(root, "Runas", () -> { showMobs = false; runes(); });
                   button(root, "Monstros", () -> { showMobs = true; mobs(); });
+                  button(root, "Equipas", this::teams);
                   list = new LinearLayout(this);
                   list.setOrientation(1);
                   ScrollView scroll = new ScrollView(this);
@@ -145,12 +146,28 @@ jobs:
                       + "\n" + f[4].replace("• ", "").replaceAll(",\\s*$", "").replace(", ", "\n");
               }
 
-              static int group(String[] f) {
-                  String main = f[4].split(",")[0];
-                  boolean flat = Integer.parseInt(f[1]) % 2 == 0 && !main.contains("%") && !main.contains("VEL");
-                  double p = potential(f);
-                  if (flat || p < 45) return 3;
-                  if (p < 60) return 2;
+              static Set<String> doomed(Collection<?> records) {
+                  List<String[]> r = new ArrayList<>();
+                  for (Object o : records) {
+                      String[] f = o.toString().split(";");
+                      if (f.length > 4) r.add(f);
+                  }
+                  r.sort((a, b) -> Double.compare(potential(b), potential(a)));
+                  Map<String, Integer> seen = new HashMap<>();
+                  Set<String> out = new HashSet<>();
+                  for (String[] f : r) {
+                      int inSet = seen.merge(f[0] + f[1], 1, Integer::sum);
+                      int inSlot = seen.merge("slot" + f[1], 1, Integer::sum);
+                      String main = f[4].split(",")[0];
+                      boolean flat = Integer.parseInt(f[1]) % 2 == 0 && !main.contains("%") && !main.contains("VEL");
+                      if (inSet > 3 && (flat || (potential(f) < 60 && inSlot > 10))) out.add(String.join(";", f));
+                  }
+                  return out;
+              }
+
+              static int group(String[] f, Set<String> doomed) {
+                  if (doomed.contains(String.join(";", f))) return 3;
+                  if (potential(f) < 60) return 2;
                   return Integer.parseInt(f[2]) >= 12 ? 1 : 0;
               }
 
@@ -163,14 +180,35 @@ jobs:
                   String[] names = {"MELHORAR", "GUARDAR", "USAR", "APAGAR"};
                   int[] colors = {0xFF42A5F5, 0xFF66BB6A, 0xFFFFCA28, 0xFFEF5350};
                   card(r.size() + " runas gravadas", 0xFF888888);
+                  if (!getSharedPreferences("cfg", 0).getBoolean("ready", false)) {
+                      button(list, "Gerar lista (depois de ler tudo)", () -> {
+                          getSharedPreferences("cfg", 0).edit().putBoolean("ready", true).apply();
+                          runes();
+                      });
+                      Map<String, Integer> places = new TreeMap<>();
+                      for (String[] f : r) places.merge(f[0] + " • slot " + f[1], 1, Integer::sum);
+                      for (Map.Entry<String, Integer> e : places.entrySet())
+                          card(e.getKey() + ": " + e.getValue(), 0xFF888888);
+                      return;
+                  }
+                  Set<String> out = doomed(getSharedPreferences("db", 0).getAll().values());
+                  StringBuilder cutoff = new StringBuilder("Nível das 10 melhores por slot:");
+                  for (int slot = 1; slot <= 6; slot++) {
+                      List<Double> p = new ArrayList<>();
+                      for (String[] f : r) if (f[1].equals("" + slot)) p.add(potential(f));
+                      p.sort(Collections.reverseOrder());
+                      cutoff.append("\nSlot ").append(slot).append(": ").append(p.isEmpty() ? "sem runas"
+                          : "mínimo " + Math.round(p.get(Math.min(10, p.size()) - 1)) + "%");
+                  }
+                  card(cutoff.toString(), 0xFF888888);
                   for (int g = 0; g < 4; g++) {
                       int count = 0, id = g;
-                      for (String[] f : r) if (group(f) == g) count++;
+                      for (String[] f : r) if (group(f, out) == g) count++;
                       button(list, names[g] + " (" + count + ")", () -> { filter = id; runes(); });
                   }
                   Map<String, StringBuilder> places = new LinkedHashMap<>();
                   for (String[] f : r) {
-                      if (group(f) != filter) continue;
+                      if (group(f, out) != filter) continue;
                       places.computeIfAbsent(f[0] + " • slot " + f[1], k -> new StringBuilder(k))
                           .append("\n\n+").append(f[2]).append("  ").append(Math.round(Double.parseDouble(f[3])))
                           .append("%  |  ").append(f[4].replace("Principal: ", "").replace("• ", "")
@@ -178,12 +216,71 @@ jobs:
                   }
                   card("A mostrar: " + names[filter], colors[filter]).setTextSize(20);
                   for (StringBuilder p : places.values()) card(p.toString(), colors[filter]);
-                  button(list, "Limpar base (toque longo)", () -> {}).setOnLongClickListener(v -> {
-                      getSharedPreferences("db", 0).edit().clear().apply();
-                      getSharedPreferences("mobs", 0).edit().clear().apply();
+                  if (filter == 3) button(list, "Já vendi estas (toque longo)", () -> {}).setOnLongClickListener(v -> {
+                      android.content.SharedPreferences db = getSharedPreferences("db", 0);
+                      android.content.SharedPreferences.Editor edit = db.edit();
+                      for (Map.Entry<String, ?> e : db.getAll().entrySet())
+                          if (out.contains(e.getValue().toString())) edit.remove(e.getKey());
+                      edit.apply();
                       runes();
                       return true;
                   });
+                  button(list, "Limpar base (toque longo)", () -> {}).setOnLongClickListener(v -> {
+                      getSharedPreferences("db", 0).edit().clear().apply();
+                      getSharedPreferences("mobs", 0).edit().clear().apply();
+                      getSharedPreferences("cfg", 0).edit().clear().apply();
+                      runes();
+                      return true;
+                  });
+              }
+
+              void teams() {
+                  list.removeAllViews();
+                  for (String d : new String[]{"Gigantes", "Dragão", "Necrópole"})
+                      button(list, d, () -> team(d));
+              }
+
+              void team(String d) {
+                  list.removeAllViews();
+                  android.content.SharedPreferences p = getSharedPreferences("teams", 0);
+                  String saved = p.getString(d, "");
+                  card("Equipa: " + d, 0xFFAB47BC).setTextSize(20);
+                  button(list, "Escolher monstros (até 5)", () -> {
+                      String[] names = new TreeSet<>(getSharedPreferences("mobs", 0).getAll().keySet()).toArray(new String[0]);
+                      boolean[] on = new boolean[names.length];
+                      for (int i = 0; i < names.length; i++) on[i] = (";" + saved + ";").contains(";" + names[i] + ";");
+                      new AlertDialog.Builder(this).setTitle(names.length == 0 ? "Lê primeiro os monstros" : d)
+                          .setMultiChoiceItems(names, on, (x, i, c) -> on[i] = c)
+                          .setPositiveButton("Guardar", (x, w) -> {
+                              List<String> pick = new ArrayList<>();
+                              for (int i = 0; i < names.length; i++) if (on[i] && pick.size() < 5) pick.add(names[i]);
+                              p.edit().putString(d, String.join(";", pick)).apply();
+                              team(d);
+                          }).show();
+                  });
+                  String[] roles = {"Dano", "Tanque / suporte", "Velocidade / controlo"};
+                  List<String[]> runes = all();
+                  Set<String[]> used = new HashSet<>();
+                  for (String name : saved.split(";")) {
+                      if (name.isEmpty()) continue;
+                      int role = p.getInt(d + name, 0);
+                      StringBuilder text = new StringBuilder(name + "  •  " + roles[role] + " (toca para mudar)");
+                      for (int slot = 1; slot <= 6; slot++) {
+                          String[] top = null;
+                          for (String[] f : runes)
+                              if (!used.contains(f) && f[1].equals("" + slot)
+                                  && (top == null || score(f, role) > score(top, role))) top = f;
+                          if (top == null) { text.append("\n\n").append(slot).append(") sem runa"); continue; }
+                          used.add(top);
+                          text.append("\n\n").append(slot).append(") ").append(top[0]).append(" +").append(top[2])
+                              .append("  ").append(top[4].replace("Principal: ", "").replace("• ", "")
+                                  .replaceAll(",\\s*$", "").replace(", ", " · "));
+                      }
+                      card(text.toString(), 0xFF66BB6A).setOnClickListener(v -> {
+                          p.edit().putInt(d + name, (role + 1) % 3).apply();
+                          team(d);
+                      });
+                  }
               }
 
               void mobs() {
@@ -269,7 +366,7 @@ jobs:
 
           public class Overlay extends Service {
               WindowManager wm;
-              Button button, auto;
+              Button auto;
               boolean on;
               final Runnable loop = new Runnable() {
                   @Override public void run() {
@@ -315,13 +412,9 @@ jobs:
                   panel.setOnClickListener(v -> panel.setVisibility(View.GONE));
                   wm.addView(panel, params(Gravity.TOP | Gravity.START));
 
-                  button = new Button(this);
-                  button.setText("RUNA");
-                  button.setOnClickListener(v -> capture());
-                  button.setOnLongClickListener(v -> { stopSelf(); return true; });
-                  wm.addView(button, params(Gravity.BOTTOM | Gravity.START));
                   auto = new Button(this);
                   auto.setText("AUTO");
+                  auto.setOnLongClickListener(v -> { stopSelf(); return true; });
                   auto.setOnClickListener(v -> {
                       on = !on;
                       auto.setText(on ? "A LER" : "AUTO");
@@ -333,7 +426,6 @@ jobs:
               }
 
               void capture() {
-                  if (!on) button.setVisibility(View.INVISIBLE);
                   panel.setVisibility(View.GONE);
                   DisplayMetrics m = new DisplayMetrics();
                   wm.getDefaultDisplay().getRealMetrics(m);
@@ -362,7 +454,6 @@ jobs:
 
               void read(int w, int h) {
                   Image img = reader.acquireLatestImage();
-                  button.setVisibility(View.VISIBLE);
                   if (img == null) { if (!on) show("Sem imagem, tenta outra vez."); return; }
                   Image.Plane p = img.getPlanes()[0];
                   Bitmap full = Bitmap.createBitmap(p.getRowStride() / p.getPixelStride(), h, Bitmap.Config.ARGB_8888);
@@ -373,6 +464,10 @@ jobs:
                       .addOnSuccessListener(t -> {
                           String result = analyse(t, h);
                           if (!on) show(result);
+                          else if (result.startsWith("Monstro gravado")) {
+                              auto.setText("✓ " + result);
+                              auto.setBackgroundColor(0xFF6A1B9A);
+                          }
                       })
                       .addOnFailureListener(e -> show("Erro: " + e.getMessage()));
               }
@@ -466,12 +561,31 @@ jobs:
                   double eff = (1 + sum) / 2.8 * 100;
                   String record = name.split(" ")[0] + ";" + name.charAt(name.indexOf("slot ") + 5) + ";" + level + ";" + eff + ";"
                       + s.substring(name.length() + 1).replace("\n", ", ").replace(";", "");
-                  getSharedPreferences("db", 0).edit().putString(s.toString(), record).apply();
-                  int g = MainActivity.group(record.split(";"));
+                  android.content.SharedPreferences db = getSharedPreferences("db", 0);
+                  Set<String> before = MainActivity.doomed(db.getAll().values());
+                  db.edit().putString(s.toString(), record).apply();
+                  int total = db.getAll().size();
+                  if (!getSharedPreferences("cfg", 0).getBoolean("ready", false)) {
+                      if (on) auto.setText(total + " gravadas • +" + level);
+                      return s + "Gravada.";
+                  }
+                  Set<String> after = MainActivity.doomed(db.getAll().values());
+                  int g = MainActivity.group(record.split(";"), after);
                   String verdict = new String[]{"MELHORAR", "GUARDAR", "USAR", "APAGAR"}[g];
                   if (on) {
-                      auto.setText(getSharedPreferences("db", 0).getAll().size() + " • +" + level + " " + verdict);
+                      auto.setText(total + " • +" + level + " " + verdict);
                       auto.setBackgroundColor(new int[]{0xFF1565C0, 0xFF2E7D32, 0xFF8D6E00, 0xFFC62828}[g]);
+                  }
+                  after.removeAll(before);
+                  after.remove(record);
+                  if (!after.isEmpty()) {
+                      StringBuilder old = new StringBuilder("Agora podes apagar:");
+                      for (String x : after) {
+                          String[] f = x.split(";");
+                          old.append("\n").append(f[0]).append(" slot ").append(f[1]).append(" +").append(f[2])
+                             .append(": ").append(f[4].replace("Principal: ", "").replace("• ", ""));
+                      }
+                      if (on) show(old.toString()); else s.append(old).append("\n");
                   }
                   return s + String.format("Eficiência: %.1f%%\n%s", eff, verdict);
               }
@@ -479,7 +593,6 @@ jobs:
               @Override public void onDestroy() {
                   on = false;
                   if (auto != null) wm.removeView(auto);
-                  if (button != null) wm.removeView(button);
                   if (panel != null) wm.removeView(panel);
                   if (display != null) display.release();
                   if (projection != null) projection.stop();
