@@ -1,172 +1,103 @@
-name: APK
-on: [push, workflow_dispatch]
-jobs:
-  build:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/setup-java@v4
-        with: {distribution: temurin, java-version: '17'}
-      - uses: gradle/actions/setup-gradle@v4
-        with: {gradle-version: '8.7'}
-      - uses: actions/cache@v4
-        with: {path: ~/.android/debug.keystore, key: chave-runas}
-      - name: Criar projeto
-        run: |
-          mkdir -p app/src/main/java/pt/runas
-
-          cat > settings.gradle <<'EOF'
-          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
-          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
-          include ':app'
-          EOF
-
-          echo "android.useAndroidX=true" > gradle.properties
-
-          cat > app/build.gradle <<'EOF'
-          plugins { id 'com.android.application' version '8.5.2' }
-          android {
-              namespace 'pt.runas'
-              compileSdk 34
-              defaultConfig { applicationId 'pt.runas'; minSdk 26; targetSdk 34; versionCode 7; versionName '0.7' }
-          }
-          dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
-          EOF
-
-          cat > app/src/main/AndroidManifest.xml <<'EOF'
-          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-            <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW"/>
-            <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
-            <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION"/>
-            <application android:label="Runas SW" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
-              <activity android:name=".MainActivity" android:exported="true">
-                <intent-filter>
-                  <action android:name="android.intent.action.MAIN"/>
-                  <category android:name="android.intent.category.LAUNCHER"/>
-                </intent-filter>
-              </activity>
-              <service android:name=".Overlay" android:foregroundServiceType="mediaProjection"/>
-            </application>
-          </manifest>
-          EOF
-
-          cat > app/src/main/java/pt/runas/MainActivity.java <<'EOF'
-          package pt.runas;
-
-          import android.app.*;
-          import android.content.Intent;
-          import android.graphics.drawable.GradientDrawable;
-          import android.media.projection.MediaProjectionManager;
-          import android.net.Uri;
-          import android.os.Bundle;
-          import android.provider.Settings;
-          import android.widget.*;
-          import java.text.Normalizer;
-          import java.util.*;
-          import java.util.regex.*;
-
-          public class MainActivity extends Activity {
-              LinearLayout list;
-              boolean showMobs;
-
-              @Override protected void onCreate(Bundle b) {
-                  super.onCreate(b);
-                  LinearLayout root = new LinearLayout(this);
-                  root.setOrientation(1);
-                  root.setPadding(32, 90, 32, 32);
-                  root.setBackgroundColor(0xFF121212);
-                  button(root, "▶ Iniciar botão flutuante", () -> {
-                      if (!Settings.canDrawOverlays(this))
-                          startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
-                              Uri.parse("package:" + getPackageName())));
-                      else startActivityForResult(getSystemService(MediaProjectionManager.class).createScreenCaptureIntent(), 1);
-                  });
-                  button(root, "Runas", () -> { showMobs = false; runes(); });
-                  button(root, "Monstros", () -> { showMobs = true; mobs(); });
-                  list = new LinearLayout(this);
-                  list.setOrientation(1);
-                  ScrollView scroll = new ScrollView(this);
-                  scroll.addView(list);
-                  root.addView(scroll);
-                  setContentView(root);
-              }
-
-              @Override protected void onResume() {
-                  super.onResume();
-                  if (showMobs) mobs(); else runes();
-              }
-
-              @Override protected void onActivityResult(int req, int res, Intent data) {
-                  if (res != RESULT_OK || data == null) return;
-                  startForegroundService(new Intent(this, Overlay.class).putExtra("code", res).putExtra("data", data));
-                  moveTaskToBack(true);
-              }
-
-              Button button(LinearLayout into, String text, Runnable action) {
-                  Button b = new Button(this);
-                  b.setText(text);
-                  b.setOnClickListener(v -> action.run());
-                  into.addView(b);
-                  return b;
-              }
-
-              TextView card(String text, int color) {
-                  TextView t = new TextView(this);
-                  t.setText(text);
-                  t.setTextSize(15);
-                  t.setTextColor(0xFFFFFFFF);
-                  t.setPadding(32, 24, 32, 24);
-                  GradientDrawable g = new GradientDrawable();
-                  g.setColor(0xFF222222);
-                  g.setCornerRadius(24);
-                  g.setStroke(4, color);
-                  t.setBackground(g);
-                  LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1, -2);
-                  p.setMargins(0, 16, 0, 0);
-                  list.addView(t, p);
-                  return t;
-              }
-
-              List<String[]> all() {
-                  List<String[]> out = new ArrayList<>();
-                  for (Object o : getSharedPreferences("db", 0).getAll().values()) {
-                      String[] f = o.toString().split(";");
-                      if (f.length > 4) out.add(f);
+mkdir -p /mnt/user-data/outputs/v8; cat > /home/claude/v.py <<'PY'
+s=open('/mnt/user-data/outputs/v7/build.yml').read()
+def rep(a,b):
+    global s
+    assert s.count(a)==1,a
+    s=s.replace(a,b)
+def cut(a,b,new):
+    global s
+    i=s.index(a); j=s.index(b,i)
+    s=s[:i]+new+s[j:]
+rep("versionCode 7; versionName '0.7'","versionCode 8; versionName '0.8'")
+# título: aceita nomes extra e nível separado
+cut("                  Pattern title = Pattern.compile(","                  if (head == null) return mob",r'''                  Pattern title = Pattern.compile("runa.*\\(\\s*([1-6il|])\\s*\\)");
+                  Pattern plus = Pattern.compile("\\+\\s*(\\d{1,2})");
+                  String sets = "energy guard swift blade rage focus endure fatal despair vampire violent nemesis will shield revenge destroy fight determination enhance accuracy tolerance seal intangible";
+                  Rect head = null;
+                  String name = "";
+                  int level = 0;
+                  for (Text.Line l : lines) {
+                      String t = clean(l.getText());
+                      Matcher m = title.matcher(t);
+                      if (!m.find()) continue;
+                      head = l.getBoundingBox();
+                      String set = "?";
+                      for (String word : t.split("[^a-z]+"))
+                          if (word.length() > 3 && (" " + sets + " ").contains(" " + word + " ")) set = word;
+                      Matcher lv = plus.matcher(t);
+                      if (lv.find()) level = Integer.parseInt(lv.group(1));
+                      else for (Text.Line o : lines) {
+                          Rect r = o.getBoundingBox();
+                          Matcher alone = plus.matcher(o.getText().trim());
+                          if (alone.matches() && r.top > head.top - h * 0.05 && r.top < head.bottom + h * 0.25
+                              && r.left > head.centerX() - h * 0.42 && r.left < head.centerX())
+                              level = Integer.parseInt(alone.group(1));
+                      }
+                      String slot = m.group(1).matches("[il|]") ? "1" : m.group(1);
+                      name = set.toUpperCase(Locale.ROOT) + " (slot " + slot + ") +" + level;
+                      break;
                   }
-                  return out;
+''')
+# guardar e dar o veredito no botão; aceita runas sem subs
+rep('if (subs == 0) return s + "Não li os sub-atributos.";','if (!s.toString().contains("Principal")) return s + "Não li os atributos.";')
+cut('                  getSharedPreferences("db", 0).edit().putString','              @Override public void onDestroy','''                  String record = name.split(" ")[0] + ";" + name.charAt(name.indexOf("slot ") + 5) + ";" + level + ";" + eff + ";"
+                      + s.substring(name.length() + 1).replace("\\n", ", ").replace(";", "");
+                  getSharedPreferences("db", 0).edit().putString(s.toString(), record).apply();
+                  int g = MainActivity.group(record.split(";"));
+                  String verdict = new String[]{"MELHORAR", "GUARDAR", "USAR", "APAGAR"}[g];
+                  if (on) {
+                      auto.setText(getSharedPreferences("db", 0).getAll().size() + " • +" + level + " " + verdict);
+                      auto.setBackgroundColor(new int[]{0xFF1565C0, 0xFF2E7D32, 0xFF8D6E00, 0xFFC62828}[g]);
+                  }
+                  return s + String.format("Eficiência: %.1f%%\\n%s", eff, verdict);
               }
 
-              static double potential(String[] f) {
-                  return Double.parseDouble(f[3]) + Math.max(0, 4 - Integer.parseInt(f[2]) / 3) * 0.16 / 2.8 * 100;
+''')
+# leitura mais rápida
+rep("ui.postDelayed(this, 3000);","ui.postDelayed(this, 900);")
+cut("                  ImageReader old = reader;","              void show(String s)",'''                  int delay = on ? 100 : 400;
+                  if (reader == null || reader.getWidth() != w || reader.getHeight() != h) {
+                      ImageReader old = reader;
+                      reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2);
+                      if (display == null) {
+                          display = projection.createVirtualDisplay("runas", w, h, m.densityDpi, 16,
+                              reader.getSurface(), null, null);
+                      } else {
+                          display.resize(w, h, m.densityDpi);
+                          display.setSurface(reader.getSurface());
+                      }
+                      if (old != null) old.close();
+                      delay = 500;
+                  }
+                  ui.postDelayed(() -> read(w, h), delay);
               }
 
-              static String describe(String[] f) {
-                  return f[0] + " • slot " + f[1] + " • +" + f[2] + "\nEficiência " + Math.round(Double.parseDouble(f[3]))
-                      + "%" + (Integer.parseInt(f[2]) < 12 ? " → potencial " + Math.round(potential(f)) + "%" : "")
-                      + "\n" + f[4].replace("• ", "").replaceAll(",\\s*$", "").replace(", ", "\n");
-              }
-
-              static int group(String[] f) {
-                  String main = f[4].split(",")[0];
-                  boolean flat = Integer.parseInt(f[1]) % 2 == 0 && !main.contains("%") && !main.contains("VEL");
-                  double p = potential(f);
-                  if (flat || p < 45) return 3;
-                  if (p < 60) return 2;
-                  return Integer.parseInt(f[2]) >= 12 ? 1 : 0;
-              }
+''')
+# lista compacta, filtrada e ordenada por set e slot
+cut("              void runes() {","              void mobs() {",'''              int filter = 3;
 
               void runes() {
                   list.removeAllViews();
                   List<String[]> r = all();
-                  r.sort((a, b) -> Double.compare(potential(b), potential(a)));
-                  String[] names = {"MELHORAR", "GUARDAR", "USAR POR AGORA", "APAGAR"};
+                  r.sort(Comparator.comparing((String[] f) -> f[0] + f[1]));
+                  String[] names = {"MELHORAR", "GUARDAR", "USAR", "APAGAR"};
                   int[] colors = {0xFF42A5F5, 0xFF66BB6A, 0xFFFFCA28, 0xFFEF5350};
                   card(r.size() + " runas gravadas", 0xFF888888);
                   for (int g = 0; g < 4; g++) {
-                      int count = 0;
+                      int count = 0, id = g;
                       for (String[] f : r) if (group(f) == g) count++;
-                      card(names[g] + " (" + count + ")", colors[g]).setTextSize(20);
-                      for (String[] f : r) if (group(f) == g) card(describe(f), colors[g]);
+                      button(list, names[g] + " (" + count + ")", () -> { filter = id; runes(); });
                   }
+                  Map<String, StringBuilder> places = new LinkedHashMap<>();
+                  for (String[] f : r) {
+                      if (group(f) != filter) continue;
+                      places.computeIfAbsent(f[0] + " • slot " + f[1], k -> new StringBuilder(k))
+                          .append("\\n\\n+").append(f[2]).append("  ").append(Math.round(Double.parseDouble(f[3])))
+                          .append("%  |  ").append(f[4].replace("Principal: ", "").replace("• ", "")
+                              .replaceAll(",\\\\s*$", "").replace(", ", " · "));
+                  }
+                  card("A mostrar: " + names[filter], colors[filter]).setTextSize(20);
+                  for (StringBuilder p : places.values()) card(p.toString(), colors[filter]);
                   button(list, "Limpar base (toque longo)", () -> {}).setOnLongClickListener(v -> {
                       getSharedPreferences("db", 0).edit().clear().apply();
                       getSharedPreferences("mobs", 0).edit().clear().apply();
@@ -175,290 +106,7 @@ jobs:
                   });
               }
 
-              void mobs() {
-                  list.removeAllViews();
-                  Map<String, ?> m = new TreeMap<>(getSharedPreferences("mobs", 0).getAll());
-                  card("Toca num monstro (" + m.size() + ")", 0xFF888888);
-                  String[] goals = {"Dano (atacante)", "Tanque / suporte", "Velocidade / controlo"};
-                  for (Map.Entry<String, ?> e : m.entrySet()) {
-                      String name = e.getKey() + " Lv." + e.getValue();
-                      card(name, 0xFFAB47BC).setOnClickListener(v -> new AlertDialog.Builder(this)
-                          .setTitle(e.getKey() + ": objetivo?")
-                          .setItems(goals, (d, i) -> best(name, goals[i], i)).show());
-                  }
-              }
-
-              // pontua uma runa para um objetivo
-              static double score(String[] f, int goal) {
-                  String[] sets = {"fatal blade rage", "energy guard swift", "swift focus energy"};
-                  String[][] mains = {{"atq%", "dano crit% taxa crit%", "atq%"}, {"vel hp% def%", "hp% def%", "hp% def%"},
-                      {"vel", "hp% def%", "precisao% hp%"}};
-                  String[] wanted = {"atq% taxa crit% dano crit% vel", "hp% def% res% vel", "vel precisao% hp%"};
-                  double sc = sets[goal].contains(f[0].toLowerCase(Locale.ROOT)) ? 0.3 : 0;
-                  int slot = Integer.parseInt(f[1]);
-                  boolean main = true;
-                  for (String part : f[4].split(",")) {
-                      String t = Normalizer.normalize(part, Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT);
-                      Matcher x = Pattern.compile("(hp|atq|def|vel|taxa crit|dano crit|res|precisao)\\.?\\s*\\+\\s*(\\d+)\\s*(%?)").matcher(t);
-                      if (!x.find()) continue;
-                      String key = x.group(1) + x.group(3);
-                      if (main) {
-                          main = false;
-                          if (slot % 2 == 0) {
-                              if ((" " + mains[goal][slot / 2 - 1] + " ").contains(" " + key + " ")) sc += 1;
-                              else if (!key.equals("vel") && !key.contains("%")) sc -= 1;
-                          }
-                          continue;
-                      }
-                      if ((" " + wanted[goal] + " ").contains(" " + key + " "))
-                          sc += Integer.parseInt(x.group(2)) / (key.equals("vel") || key.startsWith("taxa") ? 30.0 : 40.0);
-                  }
-                  return sc + Integer.parseInt(f[2]) / 50.0;
-              }
-
-              void best(String mob, String title, int goal) {
-                  list.removeAllViews();
-                  card(mob + "\n" + title, 0xFFAB47BC).setTextSize(20);
-                  Map<String, Integer> sets = new TreeMap<>();
-                  for (int slot = 1; slot <= 6; slot++) {
-                      String[] top = null;
-                      for (String[] f : all())
-                          if (f[1].equals("" + slot) && (top == null || score(f, goal) > score(top, goal))) top = f;
-                      if (top == null) card("Slot " + slot + ": sem runas lidas", 0xFF666666);
-                      else {
-                          card(describe(top), 0xFF66BB6A);
-                          sets.merge(top[0], 1, Integer::sum);
-                      }
-                  }
-                  card("Sets nesta escolha: " + sets + "\nConfirma no jogo se os bónus de set ficam completos.", 0xFF888888);
-              }
-          }
-          EOF
-
-          cat > app/src/main/java/pt/runas/Overlay.java <<'EOF'
-          package pt.runas;
-
-          import android.app.*;
-          import android.content.Intent;
-          import android.graphics.*;
-          import android.hardware.display.VirtualDisplay;
-          import android.media.Image;
-          import android.media.ImageReader;
-          import android.media.projection.*;
-          import android.os.*;
-          import android.util.DisplayMetrics;
-          import android.view.*;
-          import android.widget.*;
-          import com.google.mlkit.vision.common.InputImage;
-          import com.google.mlkit.vision.text.*;
-          import com.google.mlkit.vision.text.latin.TextRecognizerOptions;
-          import java.text.Normalizer;
-          import java.util.*;
-          import java.util.regex.*;
-
-          public class Overlay extends Service {
-              WindowManager wm;
-              Button button, auto;
-              boolean on;
-              final Runnable loop = new Runnable() {
-                  @Override public void run() {
-                      if (!on) return;
-                      capture();
-                      ui.postDelayed(this, 3000);
-                  }
-              };
-              TextView panel;
-              MediaProjection projection;
-              VirtualDisplay display;
-              ImageReader reader;
-              final Handler ui = new Handler(Looper.getMainLooper());
-
-              @Override public IBinder onBind(Intent i) { return null; }
-
-              WindowManager.LayoutParams params(int gravity) {
-                  WindowManager.LayoutParams p = new WindowManager.LayoutParams(-2, -2,
-                      WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                      WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
-                  p.gravity = gravity;
-                  return p;
-              }
-
-              @Override public int onStartCommand(Intent i, int flags, int id) {
-                  if (i == null || projection != null) return START_NOT_STICKY;
-                  getSystemService(NotificationManager.class).createNotificationChannel(
-                      new NotificationChannel("r", "Runas", NotificationManager.IMPORTANCE_LOW));
-                  startForeground(1, new Notification.Builder(this, "r").setContentTitle("Runas SW ativo")
-                      .setSmallIcon(android.R.drawable.ic_menu_view).build());
-                  projection = getSystemService(MediaProjectionManager.class)
-                      .getMediaProjection(i.getIntExtra("code", 0), i.getParcelableExtra("data"));
-                  projection.registerCallback(new MediaProjection.Callback() {
-                      @Override public void onStop() { stopSelf(); }
-                  }, ui);
-
-                  wm = getSystemService(WindowManager.class);
-                  panel = new TextView(this);
-                  panel.setBackgroundColor(0xEE000000);
-                  panel.setTextColor(Color.WHITE);
-                  panel.setPadding(32, 24, 32, 24);
-                  panel.setVisibility(View.GONE);
-                  panel.setOnClickListener(v -> panel.setVisibility(View.GONE));
-                  wm.addView(panel, params(Gravity.TOP | Gravity.START));
-
-                  button = new Button(this);
-                  button.setText("RUNA");
-                  button.setOnClickListener(v -> capture());
-                  button.setOnLongClickListener(v -> { stopSelf(); return true; });
-                  wm.addView(button, params(Gravity.BOTTOM | Gravity.START));
-                  auto = new Button(this);
-                  auto.setText("AUTO");
-                  auto.setOnClickListener(v -> {
-                      on = !on;
-                      auto.setText(on ? "A LER" : "AUTO");
-                      ui.removeCallbacks(loop);
-                      if (on) loop.run();
-                  });
-                  wm.addView(auto, params(Gravity.BOTTOM | Gravity.END));
-                  return START_NOT_STICKY;
-              }
-
-              void capture() {
-                  if (!on) button.setVisibility(View.INVISIBLE);
-                  panel.setVisibility(View.GONE);
-                  DisplayMetrics m = new DisplayMetrics();
-                  wm.getDefaultDisplay().getRealMetrics(m);
-                  int w = m.widthPixels, h = m.heightPixels;
-                  ImageReader old = reader;
-                  reader = ImageReader.newInstance(w, h, PixelFormat.RGBA_8888, 2);
-                  if (display == null) {
-                      display = projection.createVirtualDisplay("runas", w, h, m.densityDpi, 16,
-                          reader.getSurface(), null, null);
-                  } else {
-                      display.resize(w, h, m.densityDpi);
-                      display.setSurface(reader.getSurface());
-                  }
-                  if (old != null) old.close();
-                  ui.postDelayed(() -> read(w, h), 700);
-              }
-
-              void show(String s) {
-                  panel.setText(s + "\n(toca para fechar)");
-                  panel.setVisibility(View.VISIBLE);
-              }
-
-              void read(int w, int h) {
-                  Image img = reader.acquireLatestImage();
-                  button.setVisibility(View.VISIBLE);
-                  if (img == null) { if (!on) show("Sem imagem, tenta outra vez."); return; }
-                  Image.Plane p = img.getPlanes()[0];
-                  Bitmap full = Bitmap.createBitmap(p.getRowStride() / p.getPixelStride(), h, Bitmap.Config.ARGB_8888);
-                  full.copyPixelsFromBuffer(p.getBuffer());
-                  img.close();
-                  TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
-                      .process(InputImage.fromBitmap(Bitmap.createBitmap(full, 0, 0, w, h), 0))
-                      .addOnSuccessListener(t -> {
-                          String result = analyse(t, h);
-                          if (!on) show(result);
-                      })
-                      .addOnFailureListener(e -> show("Erro: " + e.getMessage()));
-              }
-
-              static String clean(String s) {
-                  return Normalizer.normalize(s, Normalizer.Form.NFD)
-                      .replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT);
-              }
-
-              String analyse(Text text, int h) {
-                  List<Text.Line> lines = new ArrayList<>();
-                  for (Text.TextBlock bl : text.getTextBlocks()) lines.addAll(bl.getLines());
-                  lines.sort(Comparator.comparingInt(l -> l.getBoundingBox().top));
-                  String mob = null;
-                  Pattern who = Pattern.compile("(?i)lv\\.?\\s*(\\d{1,2})\\s+(\\p{L}[\\p{L} '()-]+)");
-                  for (Text.Line l : lines) {
-                      Rect r = l.getBoundingBox();
-                      Matcher m = who.matcher(l.getText());
-                      if (r.top < h * 0.2 && r.left < h * 0.7 && m.find()) {
-                          mob = m.group(2).trim() + " (Lv." + m.group(1) + ")";
-                          getSharedPreferences("mobs", 0).edit()
-                              .putString(m.group(2).trim(), m.group(1)).apply();
-                          break;
-                      }
-                  }
-                  Pattern title = Pattern.compile("(?:\\+\\s*(\\d+))?\\s*runa\\s+(\\w+)\\s*\\((\\d)\\)");
-                  Rect head = null;
-                  String name = "";
-                  int level = 0;
-                  for (Text.Line l : lines) {
-                      Matcher m = title.matcher(clean(l.getText()));
-                      if (m.find()) {
-                          head = l.getBoundingBox();
-                          level = m.group(1) == null ? 0 : Integer.parseInt(m.group(1));
-                          name = m.group(2).toUpperCase() + " (slot " + m.group(3) + ") +" + level;
-                          break;
-                      }
-                  }
-                  if (head == null) return mob != null ? "Monstro gravado: " + mob
-                      : "Não encontrei runa nem monstro.";
-
-                  Pattern stat = Pattern.compile("(hp|atq|def|vel|taxa crit|dano crit|res|precisao)\\.?\\s*\\+\\s*(\\d+.*)");
-                  StringBuilder s = new StringBuilder(name + "\n");
-                  double sum = 0;
-                  int subs = 0;
-                  StringBuilder id = new StringBuilder(name.substring(0, name.indexOf(')')));
-                  for (Text.Line l : lines) {
-                      Rect r = l.getBoundingBox();
-                      if (r.top <= head.bottom || r.top > head.bottom + h * 0.45
-                          || r.left < head.centerX() - h * 0.42 || r.left > head.centerX() + h * 0.15) continue;
-                      String line = clean(l.getText());
-                      if (line.contains("set")) break;
-                      Matcher m = stat.matcher(line);
-                      if (!m.find()) continue;
-                      // o atributo principal está à direita do ícone
-                      if (r.left > head.centerX() - h * 0.27) {
-                          s.append("Principal: ").append(l.getText()).append("\n");
-                          id.append(m.group(1));
-                          continue;
-                      }
-                      String key = m.group(1);
-                      int value = 0;
-                      Matcher n = Pattern.compile("\\d+").matcher(m.group(2));
-                      while (n.find()) value += Integer.parseInt(n.group());
-                      boolean pct = m.group(2).contains("%");
-                      id.append('|').append(key).append(pct);
-                      s.append("• ").append(l.getText()).append("\n");
-                      double max = 8, weight = 1;
-                      if (key.equals("vel") || key.equals("taxa crit")) max = 6;
-                      else if (key.equals("dano crit")) max = 7;
-                      else if (!pct && key.equals("hp")) { max = 375; weight = 0.5; }
-                      else if (!pct && (key.equals("atq") || key.equals("def"))) { max = 20; weight = 0.5; }
-                      sum += weight * value / (max * 5);
-                      subs++;
-                  }
-                  if (subs == 0) return s + "Não li os sub-atributos.";
-                  double eff = (1 + sum) / 2.8 * 100;
-                  getSharedPreferences("db", 0).edit().putString(s.toString(),
-                      name.split(" ")[0] + ";" + name.charAt(name.indexOf("slot ") + 5) + ";" + level + ";" + eff + ";"
-                      + s.substring(name.length() + 1).replace("\n", ", ").replace(";", "")).apply();
-                  if (on) auto.setText("A LER " + getSharedPreferences("db", 0).getAll().size());
-                  double pot = eff + Math.max(0, 4 - level / 3) * 0.16 / 2.8 * 100;
-                  String verdict = pot < 45 ? "Apagar."
-                      : pot < 60 ? "Usar por agora."
-                      : level < 12 ? String.format("Melhorar (potencial %.0f%%).", pot)
-                      : "Guardar.";
-                  return s + String.format("Eficiência: %.1f%% (%d subs)\n%s", eff, subs, verdict);
-              }
-
-              @Override public void onDestroy() {
-                  on = false;
-                  if (auto != null) wm.removeView(auto);
-                  if (button != null) wm.removeView(button);
-                  if (panel != null) wm.removeView(panel);
-                  if (display != null) display.release();
-                  if (projection != null) projection.stop();
-              }
-          }
-          EOF
-      - run: gradle assembleDebug
-      - uses: actions/upload-artifact@v4
-        with:
-          name: runas-apk
-          path: app/build/outputs/apk/debug/app-debug.apk
+''')
+open('/mnt/user-data/outputs/v8/build.yml','w').write(s)
+PY
+python3 /home/claude/v.py && python3 -c "import yaml;yaml.safe_load(open('/mnt/user-data/outputs/v8/build.yml'));print('ok')" && grep -n 'replaceAll(",\|verdict\|Pattern title' /mnt/user-data/outputs/v8/build.yml
