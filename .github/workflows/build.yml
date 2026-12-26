@@ -27,7 +27,7 @@ jobs:
           android {
               namespace 'pt.runas'
               compileSdk 34
-              defaultConfig { applicationId 'pt.runas'; minSdk 26; targetSdk 34; versionCode 16; versionName '2.3' }
+              defaultConfig { applicationId 'pt.runas'; minSdk 26; targetSdk 34; versionCode 17; versionName '2.4' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -1010,10 +1010,10 @@ jobs:
                   }
                   String owner = getSharedPreferences("plan", 0).getString(record, null);
                   if (owner != null) {
-                      String mob = owner.substring(owner.indexOf('|') + 1);
-                      verdict = "Para " + mob + " (" + owner.substring(0, owner.indexOf('|')) + ")";
+                      String who4 = owner.substring(owner.indexOf('|') + 1);
+                      verdict = "Para " + who4 + " (" + owner.substring(0, owner.indexOf('|')) + ")";
                       if (on) {
-                          auto.setText("★ " + mob + " • +" + level);
+                          auto.setText("★ " + who4 + " • +" + level);
                           auto.setBackgroundColor(0xFF00ACC1);
                       }
                   }
