@@ -27,7 +27,7 @@ jobs:
           android {
               namespace 'pt.runas'
               compileSdk 34
-              defaultConfig { applicationId 'pt.runas'; minSdk 26; targetSdk 34; versionCode 17; versionName '2.4' }
+              defaultConfig { applicationId 'pt.runas'; minSdk 26; targetSdk 34; versionCode 18; versionName '2.5' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -226,7 +226,7 @@ jobs:
                       + getSharedPreferences("ai", 0).getString("goal", "") + "\nEquipa escolhida: "
                       + (saved.isEmpty() ? "escolhe até 5" : saved) + "\n" + account().split("\nRUNAS\n")[0] + "\nRUNAS\n");
                   for (String[] f : r)
-                      if (count[Integer.parseInt(f[1])]++ < 25) {
+                      if (count[Integer.parseInt(f[1])]++ < perSlot()) {
                           data.append(sent.size()).append(": ").append(stars(f)).append("★ ").append(f[0]).append(" slot ")
                               .append(f[1]).append(" +").append(f[2]).append(' ').append(f[4].replace("• ", "")).append('\n');
                           sent.add(f);
@@ -419,7 +419,7 @@ jobs:
                   list.removeAllViews();
                   android.content.SharedPreferences p = getSharedPreferences("ai", 0);
                   card("A chave fica só neste telemóvel. Cada pedido é pago na tua conta da API.", 0xFF888888);
-                  EditText key = field("Chave da API (sk-ant-...)", p.getString("key", ""));
+                  EditText key = field("Chave da API (Anthropic ou Groq)", p.getString("key", ""));
                   key.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
                   EditText goal = field("Objetivo, líder e edifícios", p.getString("goal",
                       "Melhor equipa para Gigantes B10, com runas e ordem de velocidade."));
@@ -538,28 +538,42 @@ jobs:
                   int[] count = new int[10];
                   for (String[] f : r) {
                       int slot = Integer.parseInt(f[1]);
-                      if (count[slot]++ < 25)
+                      if (count[slot]++ < perSlot())
                           out.append(stars(f)).append("★ ").append(f[0]).append(" slot ").append(slot)
                               .append(" +").append(f[2]).append(": ").append(f[4].replace("• ", "")).append('\n');
                   }
                   return out.toString();
               }
 
+              int perSlot() {
+                  return getSharedPreferences("ai", 0).getString("key", "").startsWith("gsk_") ? 8 : 25;
+              }
+
               String ask(String key, String system, String content) {
                   try {
+                      boolean groq = key.startsWith("gsk_");
                       org.json.JSONObject body = new org.json.JSONObject()
                           .put("model", "claude-sonnet-5-6")
                           .put("max_tokens", 8000)
                           .put("system", system)
                           .put("messages", new org.json.JSONArray().put(new org.json.JSONObject()
                               .put("role", "user").put("content", content)));
+                      if (groq) body = new org.json.JSONObject()
+                          .put("model", "openai/gpt-oss-120b")
+                          .put("max_completion_tokens", 3500)
+                          .put("reasoning_effort", "low")
+                          .put("messages", new org.json.JSONArray()
+                              .put(new org.json.JSONObject().put("role", "system").put("content", system))
+                              .put(new org.json.JSONObject().put("role", "user").put("content", content)));
                       java.net.HttpURLConnection c = (java.net.HttpURLConnection)
-                          new java.net.URL("https://api.anthropic.com/v1/messages").openConnection();
+                          new java.net.URL(groq ? "https://api.groq.com/openai/v1/chat/completions"
+                              : "https://api.anthropic.com/v1/messages").openConnection();
                       c.setRequestMethod("POST");
                       c.setDoOutput(true);
                       c.setReadTimeout(300000);
                       c.setRequestProperty("content-type", "application/json");
-                      c.setRequestProperty("x-api-key", key);
+                      if (groq) c.setRequestProperty("authorization", "Bearer " + key);
+                      else c.setRequestProperty("x-api-key", key);
                       c.setRequestProperty("anthropic-version", "2023-06-01");
                       c.getOutputStream().write(body.toString().getBytes("UTF-8"));
                       int code = c.getResponseCode();
@@ -567,6 +581,7 @@ jobs:
                           .useDelimiter("\\A").next();
                       org.json.JSONObject reply = new org.json.JSONObject(raw);
                       if (code >= 400) return "Erro " + code + ": " + reply.getJSONObject("error").getString("message");
+                      if (groq) return reply.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
                       org.json.JSONArray blocks = reply.getJSONArray("content");
                       StringBuilder text = new StringBuilder();
                       for (int i = 0; i < blocks.length(); i++)
