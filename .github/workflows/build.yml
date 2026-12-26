@@ -27,7 +27,7 @@ jobs:
           android {
               namespace 'pt.runas'
               compileSdk 34
-              defaultConfig { applicationId 'pt.runas'; minSdk 26; targetSdk 34; versionCode 23; versionName '3.4' }
+              defaultConfig { applicationId 'pt.runas'; minSdk 26; targetSdk 34; versionCode 26; versionName '3.7' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -60,6 +60,16 @@ jobs:
           import java.util.regex.*;
 
           public class Rune {
+              public static class RollAnalysis {
+                  public final String summary;
+                  public final int quality; // 1 = BOM, 0 = BAIXO/NEUTRO, -1 = PERDEU (flat)
+
+                  public RollAnalysis(String summary, int quality) {
+                      this.summary = summary;
+                      this.quality = quality;
+                  }
+              }
+
               public String id;
               public String set;
               public int slot;
@@ -200,17 +210,43 @@ jobs:
                   return raw.trim().startsWith("{") ? fromJson(raw) : fromLegacy(raw);
               }
 
-              public String compareDiff(Rune previous) {
-                  if (previous == null || level <= previous.level) return "";
+              public RollAnalysis analyzeRoll(Rune previous) {
+                  if (previous == null || level <= previous.level) return new RollAnalysis("", 0);
                   Map<String, Integer> oldMap = subMap(previous);
                   Map<String, Integer> newMap = subMap(this);
-                  List<String> changes = new ArrayList<>();
+                  List<String> notes = new ArrayList<>();
+                  int quality = 0;
+
                   for (Map.Entry<String, Integer> e : newMap.entrySet()) {
-                      int before = oldMap.getOrDefault(e.getKey(), -1);
-                      if (before == -1) changes.add("novo " + e.getKey() + " +" + e.getValue());
-                      else if (e.getValue() > before) changes.add(e.getKey() + " +" + before + "→+" + e.getValue());
+                      String key = e.getKey();
+                      int now = e.getValue();
+                      int before = oldMap.getOrDefault(key, 0);
+                      int delta = now - before;
+                      if (delta <= 0) continue;
+
+                      boolean pct = key.endsWith("%");
+                      String baseKey = clean(key.replace("%", ""));
+                      boolean isFlatTrash = !pct && ("hp".equals(baseKey) || "atq".equals(baseKey) || "def".equals(baseKey));
+                      if (isFlatTrash) {
+                          notes.add("↓ " + key + " +" + delta + " (flat)");
+                          quality = -1;
+                      } else {
+                          double maxRoll = ("vel".equals(baseKey) || "taxa crit".equals(baseKey)) ? 6.0
+                              : ("dano crit".equals(baseKey) ? 7.0 : 8.0);
+                          double pctOfMax = (delta / maxRoll) * 100.0;
+                          if (pctOfMax >= 75.0) {
+                              notes.add("↑ " + key + " +" + delta + " (bom)");
+                              if (quality != -1) quality = 1;
+                          } else {
+                              notes.add("→ " + key + " +" + delta + " (baixo)");
+                          }
+                      }
                   }
-                  return String.join(", ", changes);
+                  return new RollAnalysis(String.join(", ", notes), quality);
+              }
+
+              public String compareDiff(Rune previous) {
+                  return analyzeRoll(previous).summary;
               }
 
               static Map<String, Integer> subMap(Rune r) {
@@ -256,6 +292,7 @@ jobs:
 
               public static int[] rule = {60, 60, 60, 60, 60, 60, 3, 10};
               public static Set<String> plannedIds = new HashSet<>();
+              public static Map<String, String> plannedOwners = new HashMap<>();
 
               static double referenceMax(String key, boolean pct) {
                   if ("vel".equals(key)) return 30.0;
@@ -274,7 +311,8 @@ jobs:
                       String key = m.group(1);
                       double val = Double.parseDouble(m.group(2));
                       boolean pct = "%".equals(m.group(3));
-                      subSum += val / referenceMax(key, pct);
+                      double weight = (!pct && ("hp".equals(key) || "atq".equals(key) || "def".equals(key))) ? 0.25 : 1.0;
+                      subSum += weight * (val / referenceMax(key, pct));
                   }
                   double mainWeight = "6".equals(r.stars) ? 1.0 : ("5".equals(r.stars) ? 0.85 : 0.70);
                   return (mainWeight + subSum) / 2.8 * 100.0;
@@ -331,7 +369,9 @@ jobs:
                   int nextMilestone = r.level < 3 ? 3 : r.level < 6 ? 6 : r.level < 9 ? 9 : 12;
 
                   if (isPlanned) {
-                      return new Verdict(2, "EQUIPA", "Reservada para equipa (não vender)", 0xFF00ACC1, pot, effMin, effMax, margin);
+                      String owner = plannedOwners.get(r.id);
+                      String tag = (owner != null && !owner.isEmpty()) ? "Para " + owner : "Reservada para equipa";
+                      return new Verdict(2, "EQUIPA", tag, 0xFF00ACC1, pot, effMin, effMax, margin);
                   }
                   if (spd >= 12) {
                       return new Verdict(1, "GUARDAR", "VEL alta (+" + spd + ")", 0xFF2E7D32, pot, effMin, effMax, margin);
@@ -598,9 +638,7 @@ jobs:
                       bucket.sort((a, b) -> Double.compare(scoreRune(b, spec), scoreRune(a, spec)));
 
                       List<Rune> selected = new ArrayList<>();
-                      for (int i = 0; i < Math.min(7, bucket.size()); i++) {
-                          selected.add(bucket.get(i));
-                      }
+                      for (int i = 0; i < Math.min(7, bucket.size()); i++) selected.add(bucket.get(i));
                       addSetTopCandidates(bucket, spec.fourSet, 3, selected);
                       addSetTopCandidates(bucket, spec.twoSet, 2, selected);
                       options.add(selected);
@@ -663,14 +701,10 @@ jobs:
                       int cnt = e.getValue();
                       if (isFourPieceSet(setName)) {
                           int sets = cnt / 4;
-                          if (sets > 0) {
-                              bonus += sets * (setName.equals(spec.fourSet) ? 32.0 : 14.0);
-                          }
+                          if (sets > 0) bonus += sets * (setName.equals(spec.fourSet) ? 32.0 : 14.0);
                       } else {
                           int sets = cnt / 2;
-                          if (sets > 0) {
-                              bonus += sets * (setName.equals(spec.twoSet) ? 16.0 : 8.0);
-                          }
+                          if (sets > 0) bonus += sets * (setName.equals(spec.twoSet) ? 16.0 : 8.0);
                       }
                   }
                   return bonus;
@@ -736,8 +770,11 @@ jobs:
           import java.util.*;
 
           public class MainActivity extends Activity {
+              static Set<String> equippedIds = new HashSet<>();
               LinearLayout list;
               boolean showMobs;
+              boolean showByMob;
+              String selectedMobFilter;
               int filter = 0;
 
               @Override protected void onCreate(Bundle b) {
@@ -758,6 +795,7 @@ jobs:
                   button(nav, "Runas", () -> { showMobs = false; runes(); });
                   button(nav, "Monstros", () -> { showMobs = true; mobs(); });
                   button(nav, "Equipas", this::teams);
+                  button(nav, "IA", this::ai);
                   root.addView(nav);
 
                   list = new LinearLayout(this);
@@ -807,7 +845,13 @@ jobs:
               }
 
               static void load(android.content.Context c) {
-                  RuneEvaluator.plannedIds = new HashSet<>(c.getSharedPreferences("plan", 0).getAll().keySet());
+                  android.content.SharedPreferences plan = c.getSharedPreferences("plan", 0);
+                  RuneEvaluator.plannedIds = new HashSet<>(plan.getAll().keySet());
+                  RuneEvaluator.plannedOwners.clear();
+                  for (Map.Entry<String, ?> e : plan.getAll().entrySet()) {
+                      RuneEvaluator.plannedOwners.put(e.getKey(), String.valueOf(e.getValue()));
+                  }
+                  equippedIds = new HashSet<>(c.getSharedPreferences("equipped", 0).getAll().keySet());
                   String[] v = c.getSharedPreferences("rules", 0).getString("rule", "60,60,60,60,60,60,3,10").split(",");
                   for (int i = 0; i < Math.min(8, v.length); i++) {
                       try { RuneEvaluator.rule[i] = Integer.parseInt(v[i].trim()); } catch (Exception ignored) {}
@@ -844,6 +888,20 @@ jobs:
 
                   card(String.format(Locale.ROOT, "Conta (~36 melhores): %.0f%% | %d runas\nRodar: %d | Guardar: %d | Equipa: %d | Vender: %d",
                       avg36, r.size(), counts[0], counts[1], counts[2], counts[3]), 0xFF888888);
+
+                  LinearLayout modeBar = new LinearLayout(this);
+                  modeBar.setOrientation(0);
+                  button(modeBar, showByMob ? "Lista geral" : "Por monstro", () -> {
+                      showByMob = !showByMob;
+                      selectedMobFilter = null;
+                      runes();
+                  });
+                  list.addView(modeBar);
+
+                  if (showByMob) {
+                      mobChecklist(r);
+                      return;
+                  }
 
                   LinearLayout bar = new LinearLayout(this);
                   bar.setOrientation(0);
@@ -886,9 +944,63 @@ jobs:
                       getSharedPreferences("db", 0).edit().clear().apply();
                       getSharedPreferences("mobs", 0).edit().clear().apply();
                       getSharedPreferences("plan", 0).edit().clear().apply();
+                      getSharedPreferences("equipped", 0).edit().clear().apply();
+                      equippedIds.clear();
                       runes();
                       return true;
                   });
+              }
+
+              void mobChecklist(List<Rune> all) {
+                  Map<String, List<Rune>> byMob = new TreeMap<>();
+                  for (Rune r : all) {
+                      String owner = RuneEvaluator.plannedOwners.get(r.id);
+                      if (owner == null || owner.isEmpty()) continue;
+                      String mobName = owner.contains("|") ? owner.substring(owner.indexOf('|') + 1) : owner;
+                      byMob.computeIfAbsent(mobName, k -> new ArrayList<>()).add(r);
+                  }
+                  for (String mobName : getSharedPreferences("mobs", 0).getAll().keySet()) {
+                      byMob.putIfAbsent(mobName, new ArrayList<>());
+                  }
+
+                  if (selectedMobFilter != null) {
+                      button(list, "← Voltar aos mobs", () -> { selectedMobFilter = null; runes(); });
+                      List<Rune> mobRunes = byMob.getOrDefault(selectedMobFilter, Collections.emptyList());
+                      mobRunes.sort(Comparator.comparingInt(a -> a.slot));
+                      int done = 0;
+                      for (Rune r : mobRunes) if (equippedIds.contains(r.id)) done++;
+                      card(selectedMobFilter + " • " + done + "/" + mobRunes.size() + " ✓ (toca na runa para marcar)", 0xFF00ACC1);
+                      for (Rune r : mobRunes) {
+                          boolean isDone = equippedIds.contains(r.id);
+                          String mark = isDone ? "✓ " : "☐ ";
+                          String txt = mark + r.summaryLine() + "\n" + r.subsInline();
+                          card(txt, isDone ? 0xFF2E7D32 : 0xFFFFCA28).setOnClickListener(v -> toggleEquipped(r));
+                      }
+                      return;
+                  }
+
+                  card("Escolhe um monstro para procurar e marcar runas:", 0xFFAB47BC);
+                  for (Map.Entry<String, List<Rune>> e : byMob.entrySet()) {
+                      String mobName = e.getKey();
+                      List<Rune> mobRunes = e.getValue();
+                      int done = 0;
+                      for (Rune r : mobRunes) if (equippedIds.contains(r.id)) done++;
+                      String label = mobName + "  (" + done + "/" + mobRunes.size() + " ✓)";
+                      int color = (!mobRunes.isEmpty() && done == mobRunes.size()) ? 0xFF2E7D32 : 0xFF888888;
+                      card(label, color).setOnClickListener(v -> { selectedMobFilter = mobName; runes(); });
+                  }
+              }
+
+              void toggleEquipped(Rune r) {
+                  android.content.SharedPreferences eq = getSharedPreferences("equipped", 0);
+                  if (equippedIds.contains(r.id)) {
+                      eq.edit().remove(r.id).apply();
+                      equippedIds.remove(r.id);
+                  } else {
+                      eq.edit().putString(r.id, "1").apply();
+                      equippedIds.add(r.id);
+                  }
+                  runes();
               }
 
               void mobs() {
@@ -993,6 +1105,36 @@ jobs:
                       });
                   }
               }
+
+              void ai() {
+                  list.removeAllViews();
+                  android.content.SharedPreferences p = getSharedPreferences("ai", 0);
+                  card("Chave API guardada localmente (Anthropic ou Groq).", 0xFF888888);
+                  EditText key = new EditText(this);
+                  key.setHint("Chave da API (sk-ant-... ou gsk_...)");
+                  key.setText(p.getString("key", ""));
+                  key.setTextColor(0xFFFFFFFF);
+                  key.setHintTextColor(0xFF888888);
+                  key.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+                  list.addView(key);
+
+                  EditText model = new EditText(this);
+                  model.setHint("Modelo (opcional)");
+                  model.setText(p.getString("model", ""));
+                  model.setTextColor(0xFFFFFFFF);
+                  model.setHintTextColor(0xFF888888);
+                  list.addView(model);
+
+                  button(list, "Guardar configuração", () -> {
+                      p.edit().putString("key", key.getText().toString().trim())
+                          .putString("model", model.getText().toString().trim()).apply();
+                      Toast.makeText(this, "Guardado.", Toast.LENGTH_SHORT).show();
+                  });
+                  button(list, "Apagar chave", () -> {
+                      p.edit().remove("key").apply();
+                      ai();
+                  });
+              }
           }
           EOF
 
@@ -1018,10 +1160,15 @@ jobs:
 
           public class Overlay extends Service {
               WindowManager wm;
+              LinearLayout controls;
               Button auto;
+              Button rollBtn;
               TextView panel;
               boolean on;
+              boolean rollMode;
               boolean busy;
+              String lastRollId = "";
+              int lastRollLevel = -1;
               MediaProjection projection;
               VirtualDisplay display;
               ImageReader reader;
@@ -1031,6 +1178,13 @@ jobs:
                       if (!on) return;
                       if (!busy) capture();
                       ui.postDelayed(this, 1000);
+                  }
+              };
+              final Runnable rollLoop = new Runnable() {
+                  @Override public void run() {
+                      if (!rollMode) return;
+                      if (!busy) capture();
+                      ui.postDelayed(this, 1600);
                   }
               };
 
@@ -1068,18 +1222,64 @@ jobs:
                   panel.setOnClickListener(v -> panel.setVisibility(View.GONE));
                   wm.addView(panel, params(Gravity.TOP | Gravity.START));
 
+                  controls = new LinearLayout(this);
+                  controls.setOrientation(LinearLayout.HORIZONTAL);
+
                   auto = new Button(this);
                   auto.setText("AUTO");
                   auto.setAllCaps(false);
+                  auto.setBackgroundColor(0xFF212121);
                   auto.setOnLongClickListener(v -> { stopSelf(); return true; });
                   auto.setOnClickListener(v -> {
                       on = !on;
-                      auto.setText(on ? "A LER..." : "AUTO");
-                      auto.setBackgroundColor(on ? 0xFF37474F : 0xFF212121);
-                      ui.removeCallbacks(loop);
-                      if (on) loop.run();
+                      if (on) {
+                          rollMode = false;
+                          ui.removeCallbacks(rollLoop);
+                          lastRollId = "";
+                          lastRollLevel = -1;
+                          rollBtn.setText("ROLL");
+                          rollBtn.setBackgroundColor(0xFF212121);
+                          auto.setText("A LER...");
+                          auto.setBackgroundColor(0xFF37474F);
+                          ui.removeCallbacks(loop);
+                          loop.run();
+                      } else {
+                          ui.removeCallbacks(loop);
+                          auto.setText("AUTO");
+                          auto.setBackgroundColor(0xFF212121);
+                      }
                   });
-                  wm.addView(auto, params(Gravity.BOTTOM | Gravity.END));
+
+                  rollBtn = new Button(this);
+                  rollBtn.setText("ROLL");
+                  rollBtn.setAllCaps(false);
+                  rollBtn.setBackgroundColor(0xFF212121);
+                  rollBtn.setOnLongClickListener(v -> { stopSelf(); return true; });
+                  rollBtn.setOnClickListener(v -> {
+                      rollMode = !rollMode;
+                      if (rollMode) {
+                          on = false;
+                          ui.removeCallbacks(loop);
+                          auto.setText("AUTO");
+                          auto.setBackgroundColor(0xFF212121);
+                          lastRollId = "";
+                          lastRollLevel = -1;
+                          rollBtn.setText("ROLL ON");
+                          rollBtn.setBackgroundColor(0xFF1565C0);
+                          ui.removeCallbacks(rollLoop);
+                          rollLoop.run();
+                      } else {
+                          ui.removeCallbacks(rollLoop);
+                          lastRollId = "";
+                          lastRollLevel = -1;
+                          rollBtn.setText("ROLL");
+                          rollBtn.setBackgroundColor(0xFF212121);
+                      }
+                  });
+
+                  controls.addView(auto);
+                  controls.addView(rollBtn);
+                  wm.addView(controls, params(Gravity.BOTTOM | Gravity.END));
                   return START_NOT_STICKY;
               }
 
@@ -1199,14 +1399,31 @@ jobs:
 
                   android.content.SharedPreferences db = getSharedPreferences("db", 0);
                   Rune previous = Rune.parseAny(db.getString(r.id, null));
-                  if (previous != null) r.lastDiff = r.compareDiff(previous);
+                  Rune.RollAnalysis roll = r.analyzeRoll(previous);
+                  if (!roll.summary.isEmpty()) r.lastDiff = roll.summary;
                   db.edit().putString(r.id, r.toJson()).apply();
 
                   boolean planned = RuneEvaluator.plannedIds.contains(r.id);
+                  String owner = RuneEvaluator.plannedOwners.get(r.id);
                   RuneEvaluator.Verdict v = RuneEvaluator.evaluate(r, RuneEvaluator.rule[r.slot - 1], planned);
 
-                  auto.setText("+" + r.level + " " + v.label + " ~" + Math.round(r.efficiency) + "%");
-                  auto.setBackgroundColor(v.color);
+                  if (rollMode) {
+                      if (r.id.equals(lastRollId) && r.level == lastRollLevel) return;
+                      lastRollId = r.id;
+                      lastRollLevel = r.level;
+                      int rollColor = planned ? 0xFF00ACC1
+                          : (roll.quality == -1 ? 0xFFC62828 : (roll.quality == 1 ? 0xFF2E7D32 : v.color));
+                      String rollTag = planned ? ("★ " + owner + " +" + r.level)
+                          : (roll.summary.isEmpty() ? ("+" + r.level + " " + v.label) : ("+" + r.level + " " + roll.summary));
+                      rollBtn.setText(rollTag);
+                      rollBtn.setBackgroundColor(rollColor);
+                  } else {
+                      String autoTag = planned ? ("★ " + owner + " +" + r.level)
+                          : ("+" + r.level + " " + v.label + " ~" + Math.round(r.efficiency) + "%");
+                      auto.setText(autoTag);
+                      auto.setBackgroundColor(v.color);
+                  }
+
                   String diffLine = r.lastDiff.isEmpty() ? "" : "\nΔ " + r.lastDiff;
                   String rangeLine = String.format(Locale.ROOT, "Efic. aprox.: %.0f%% (%.0f–%.0f%%, ±%.0f%%)",
                       r.efficiency, v.effMin, v.effMax, v.margin);
@@ -1217,8 +1434,15 @@ jobs:
 
               @Override public void onDestroy() {
                   on = false;
-                  ui.removeCallbacksAndMessages(null);
-                  try { if (auto != null && wm != null) wm.removeView(auto); } catch (Exception ignored) {}
+                  rollMode = false;
+                  busy = ;
+                  ui.removeCallbacks(loop);
+                  ui.removeCallbacks(rollLoop);
+                  ui.
+          (null);
+                  try { if (controls != null && wm != null) wm.removeView(controls); } catch (Exception ignored) {}
+                  try { if (auto != null && wm != null && controls == null) wm.removeView(auto); } catch (Exception ignored) {}
+                  try { if (rollBtn != null && wm != null && controls == null) wm.removeView(rollBtn); } catch (Exception ignored) {}
                   try { if (panel != null && wm != null) wm.removeView(panel); } catch (Exception ignored) {}
                   try { if (display != null) display.release(); } catch (Exception ignored) {}
                   try { if (reader != null) reader.close(); } catch (Exception ignored) {}
