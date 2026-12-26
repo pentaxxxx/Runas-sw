@@ -27,7 +27,7 @@ jobs:
           android {
               namespace 'pt.runas'
               compileSdk 34
-              defaultConfig { applicationId 'pt.runas'; minSdk 26; targetSdk 34; versionCode 21; versionName '3.2' }
+              defaultConfig { applicationId 'pt.runas'; minSdk 26; targetSdk 34; versionCode 23; versionName '3.4' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -232,7 +232,7 @@ jobs:
 
           public class RuneEvaluator {
               public static class Verdict {
-                  public final int group; // 0=RODAR, 1=GUARDAR, 2=EQUIPA, 3=VENDER
+                  public final int group;
                   public final String label;
                   public final String reason;
                   public final int color;
@@ -400,6 +400,47 @@ jobs:
           }
           EOF
 
+          cat > app/src/main/java/pt/runas/RuneInventoryStudy.java <<'EOF'
+          package pt.runas;
+
+          import java.util.*;
+
+          public class RuneInventoryStudy {
+              public static class Summary {
+                  public final int totalRunes;
+                  public final int freeRunes;
+                  public final int[] perSlot = new int[7];
+                  public final Map<String, Integer> sets = new TreeMap<>();
+                  public final List<String> bottlenecks = new ArrayList<>();
+
+                  public Summary(int total, int free) {
+                      this.totalRunes = total;
+                      this.freeRunes = free;
+                  }
+              }
+
+              public static Summary analyze(List<Rune> all, Set<String> blockedIds) {
+                  int free = 0;
+                  for (Rune r : all) {
+                      if (!blockedIds.contains(r.id)) free++;
+                  }
+                  Summary s = new Summary(all.size(), free);
+                  for (Rune r : all) {
+                      s.perSlot[r.slot]++;
+                      String up = r.set == null ? "?" : r.set.toUpperCase(Locale.ROOT);
+                      s.sets.merge(up, 1, Integer::sum);
+                  }
+                  for (int slot = 1; slot <= 6; slot++) {
+                      if (s.perSlot[slot] < 12) s.bottlenecks.add("Poucas runas S" + slot + " (" + s.perSlot[slot] + ")");
+                  }
+                  if (s.sets.getOrDefault("SWIFT", 0) < 8) s.bottlenecks.add("SWIFT curto");
+                  if (s.sets.getOrDefault("VIOLENT", 0) < 8) s.bottlenecks.add("VIOLENT curto");
+                  if (s.sets.getOrDefault("DESPAIR", 0) < 6) s.bottlenecks.add("DESPAIR curto");
+                  return s;
+              }
+          }
+          EOF
+
           cat > app/src/main/java/pt/runas/TeamBuilder.java <<'EOF'
           package pt.runas;
 
@@ -455,18 +496,30 @@ jobs:
                   public final Rune[] slots = new Rune[6];
                   public final double score;
                   public final int estSpeed;
-                  public final boolean fourOk;
-                  public final boolean twoOk;
+                  public final int complete4pSets;
+                  public final int complete2pSets;
                   public final List<String> improvements = new ArrayList<>();
 
-                  public BuiltMonster(String mob, BuildSpec spec, double score, int estSpeed, boolean fourOk, boolean twoOk) {
+                  public BuiltMonster(String mob, BuildSpec spec, double score, int estSpeed, int c4, int c2) {
                       this.mob = mob;
                       this.spec = spec;
                       this.score = score;
                       this.estSpeed = estSpeed;
-                      this.fourOk = fourOk;
-                      this.twoOk = twoOk;
+                      this.complete4pSets = c4;
+                      this.complete2pSets = c2;
                   }
+              }
+
+              static boolean isFourPieceSet(String set) {
+                  return "SWIFT".equals(set) || "VIOLENT".equals(set) || "FATAL".equals(set)
+                      || "RAGE".equals(set) || "DESPAIR".equals(set) || "VAMPIRE".equals(set);
+              }
+
+              static class SearchState {
+                  double bestScore = -1e18;
+                  Rune[] bestSlots = new Rune[6];
+                  int nodes = 0;
+                  static final int MAX_NODES = 120000;
               }
 
               public static List<BuiltMonster> buildTeam(List<String> mobs, List<Rune> pool, Set<String> alreadyUsedIds, int[] roles) {
@@ -478,53 +531,54 @@ jobs:
                       if (mob == null || mob.trim().isEmpty()) continue;
                       int role = (roles != null && idx < roles.length) ? roles[idx] : 0;
                       BuildSpec spec = SPECS[Math.max(0, Math.min(SPECS.length - 1, role))];
-                      Rune[] chosen = new Rune[6];
-                      Map<String, Integer> setCounts = new HashMap<>();
 
-                      for (int s = 1; s <= 6; s++) {
-                          Rune best = null;
-                          double bestScore = -1e9;
-                          for (Rune r : pool) {
-                              if (r.slot != s || used.contains(r.id)) continue;
-                              double sc = scoreRune(r, spec);
-                              if (sc > bestScore) {
-                                  bestScore = sc;
-                                  best = r;
-                              }
-                          }
-                          if (best != null) {
-                              chosen[s - 1] = best;
-                              used.add(best.id);
-                              String up = best.set == null ? "" : best.set.toUpperCase(Locale.ROOT);
-                              setCounts.merge(up, 1, Integer::sum);
+                      List<List<Rune>> options = buildCandidateOptions(pool, used, spec);
+                      SearchState state = new SearchState();
+                      Rune[] current = new Rune[6];
+                      searchBestSet(options, spec, 0, 0.0, current, state);
+
+                      Rune[] chosen = state.bestSlots;
+                      Map<String, Integer> setCounts = new HashMap<>();
+                      for (Rune r : chosen) {
+                          if (r == null) continue;
+                          used.add(r.id);
+                          String up = r.set == null ? "" : r.set.toUpperCase(Locale.ROOT);
+                          setCounts.merge(up, 1, Integer::sum);
+                      }
+
+                      int c4 = 0, c2 = 0;
+                      boolean target4Ok = false, target2Ok = false;
+                      for (Map.Entry<String, Integer> e : setCounts.entrySet()) {
+                          String setName = e.getKey();
+                          int cnt = e.getValue();
+                          if (isFourPieceSet(setName)) {
+                              int sets = cnt / 4;
+                              c4 += sets;
+                              if (sets > 0 && setName.equals(spec.fourSet)) target4Ok = true;
+                          } else {
+                              int sets = cnt / 2;
+                              c2 += sets;
+                              if (sets > 0 && setName.equals(spec.twoSet)) target2Ok = true;
                           }
                       }
 
-                      boolean fourOk = spec.fourSet == null || setCounts.getOrDefault(spec.fourSet, 0) >= 4;
-                      boolean twoOk = spec.twoSet == null || setCounts.getOrDefault(spec.twoSet, 0) >= 2;
-
-                      double totalScore = 0;
                       int spdSum = 0;
                       List<String> tips = new ArrayList<>();
                       for (int s = 0; s < 6; s++) {
                           Rune r = chosen[s];
                           if (r == null) {
-                              tips.add("Falta runa no slot " + (s + 1));
+                              tips.add("Falta runa S" + (s + 1));
                               continue;
                           }
-                          totalScore += scoreRune(r, spec);
                           spdSum += r.speedValue();
-                          if (r.level < 12) tips.add("Subir slot " + (s + 1) + " de +" + r.level + " para +12");
-                          if (r.isFlatEvenMain()) tips.add("Trocar principal flat do slot " + (s + 1));
+                          if (r.level < 12) tips.add("Subir S" + (s + 1) + " +" + r.level + "→+12");
+                          if (r.isFlatEvenMain()) tips.add("Trocar main flat S" + (s + 1));
                       }
-                      if (!fourOk && spec.fourSet != null) tips.add("Fechar set 4p " + spec.fourSet);
-                      if (!twoOk && spec.twoSet != null) tips.add("Fechar set 2p " + spec.twoSet);
+                      if (!target4Ok && spec.fourSet != null) tips.add("Fechar 4p " + spec.fourSet);
+                      if (!target2Ok && spec.twoSet != null) tips.add("Fechar 2p " + spec.twoSet);
 
-                      if (fourOk) totalScore += 12.0;
-                      if (twoOk) totalScore += 5.0;
-
-                      int estSpeed = 100 + spdSum + (fourOk && "SWIFT".equals(spec.fourSet) ? 25 : 0);
-                      BuiltMonster bm = new BuiltMonster(mob, spec, totalScore, estSpeed, fourOk, twoOk);
+                      int estSpeed = 100 + spdSum + (target4Ok && "SWIFT".equals(spec.fourSet) ? 25 : 0);
+                      BuiltMonster bm = new BuiltMonster(mob, spec, state.bestScore, estSpeed, c4, c2);
                       System.arraycopy(chosen, 0, bm.slots, 0, 6);
                       bm.improvements.addAll(tips);
                       result.add(bm);
@@ -534,17 +588,116 @@ jobs:
                   return result;
               }
 
+              static List<List<Rune>> buildCandidateOptions(List<Rune> pool, Set<String> used, BuildSpec spec) {
+                  List<List<Rune>> options = new ArrayList<>();
+                  for (int s = 1; s <= 6; s++) {
+                      List<Rune> bucket = new ArrayList<>();
+                      for (Rune r : pool) {
+                          if (r.slot == s && !used.contains(r.id)) bucket.add(r);
+                      }
+                      bucket.sort((a, b) -> Double.compare(scoreRune(b, spec), scoreRune(a, spec)));
+
+                      List<Rune> selected = new ArrayList<>();
+                      for (int i = 0; i < Math.min(7, bucket.size()); i++) {
+                          selected.add(bucket.get(i));
+                      }
+                      addSetTopCandidates(bucket, spec.fourSet, 3, selected);
+                      addSetTopCandidates(bucket, spec.twoSet, 2, selected);
+                      options.add(selected);
+                  }
+                  return options;
+              }
+
+              static void addSetTopCandidates(List<Rune> bucket, String setName, int limit, List<Rune> out) {
+                  if (setName == null) return;
+                  int added = 0;
+                  for (Rune r : bucket) {
+                      if (added >= limit) break;
+                      String up = r.set == null ? "" : r.set.toUpperCase(Locale.ROOT);
+                      if (setName.equals(up) && !out.contains(r)) {
+                          out.add(r);
+                          added++;
+                      }
+                  }
+              }
+
+              static void searchBestSet(List<List<Rune>> options, BuildSpec spec, int slotIndex,
+                                        double runningScore, Rune[] current, SearchState state) {
+                  if (state.nodes >= SearchState.MAX_NODES) return;
+                  state.nodes++;
+
+                  if (slotIndex == 6) {
+                      double total = runningScore + evaluateSetBonus(current, spec);
+                      if (total > state.bestScore) {
+                          state.bestScore = total;
+                          System.arraycopy(current, 0, state.bestSlots, 0, 6);
+                      }
+                      return;
+                  }
+
+                  List<Rune> candidates = options.get(slotIndex);
+                  if (candidates.isEmpty()) {
+                      current[slotIndex] = null;
+                      searchBestSet(options, spec, slotIndex + 1, runningScore - 25.0, current, state);
+                      return;
+                  }
+
+                  for (Rune r : candidates) {
+                      current[slotIndex] = r;
+                      searchBestSet(options, spec, slotIndex + 1, runningScore + scoreRune(r, spec), current, state);
+                      if (state.nodes >= SearchState.MAX_NODES) return;
+                  }
+              }
+
+              static double evaluateSetBonus(Rune[] slots, BuildSpec spec) {
+                  Map<String, Integer> counts = new HashMap<>();
+                  for (Rune r : slots) {
+                      if (r == null) continue;
+                      String up = r.set == null ? "" : r.set.toUpperCase(Locale.ROOT);
+                      counts.merge(up, 1, Integer::sum);
+                  }
+
+                  double bonus = 0.0;
+                  for (Map.Entry<String, Integer> e : counts.entrySet()) {
+                      String setName = e.getKey();
+                      int cnt = e.getValue();
+                      if (isFourPieceSet(setName)) {
+                          int sets = cnt / 4;
+                          if (sets > 0) {
+                              bonus += sets * (setName.equals(spec.fourSet) ? 32.0 : 14.0);
+                          }
+                      } else {
+                          int sets = cnt / 2;
+                          if (sets > 0) {
+                              bonus += sets * (setName.equals(spec.twoSet) ? 16.0 : 8.0);
+                          }
+                      }
+                  }
+                  return bonus;
+              }
+
               static double scoreRune(Rune r, BuildSpec spec) {
                   double score = r.efficiency * 0.5;
                   String main = Rune.clean(r.mainStat);
 
-                  if (r.slot == 2 && matchesAny(main, spec.slot2Mains)) score += 18.0;
-                  if (r.slot == 4 && matchesAny(main, spec.slot4Mains)) score += 18.0;
-                  if (r.slot == 6 && matchesAny(main, spec.slot6Mains)) score += 18.0;
-                  if (r.isFlatEvenMain()) score -= 35.0;
+                  if (r.slot == 2) {
+                      if (matchesAny(main, spec.slot2Mains)) score += 22.0;
+                      else if (r.isFlatEvenMain()) score -= 50.0;
+                      else score -= 14.0;
+                  }
+                  if (r.slot == 4) {
+                      if (matchesAny(main, spec.slot4Mains)) score += 22.0;
+                      else if (r.isFlatEvenMain()) score -= 50.0;
+                      else score -= 18.0;
+                  }
+                  if (r.slot == 6) {
+                      if (matchesAny(main, spec.slot6Mains)) score += 22.0;
+                      else if (r.isFlatEvenMain()) score -= 50.0;
+                      else score -= 14.0;
+                  }
 
                   String setUp = r.set == null ? "" : r.set.toUpperCase(Locale.ROOT);
-                  if (setUp.equals(spec.fourSet) || setUp.equals(spec.twoSet)) score += 8.0;
+                  if (setUp.equals(spec.fourSet) || setUp.equals(spec.twoSet)) score += 6.0;
 
                   for (String sub : r.subs) {
                       Matcher m = Rune.STAT.matcher(Rune.clean(sub));
@@ -605,7 +758,6 @@ jobs:
                   button(nav, "Runas", () -> { showMobs = false; runes(); });
                   button(nav, "Monstros", () -> { showMobs = true; mobs(); });
                   button(nav, "Equipas", this::teams);
-                  button(nav, "IA", this::ai);
                   root.addView(nav);
 
                   list = new LinearLayout(this);
@@ -759,7 +911,18 @@ jobs:
                   list.removeAllViews();
                   android.content.SharedPreferences p = getSharedPreferences("teams", 0);
                   String saved = p.getString(d, "");
-                  card("Equipa: " + d, 0xFFAB47BC);
+                  List<Rune> all = allRunes();
+
+                  Set<String> externalUsed = new HashSet<>();
+                  android.content.SharedPreferences plan = getSharedPreferences("plan", 0);
+                  for (Map.Entry<String, ?> e : plan.getAll().entrySet()) {
+                      String val = String.valueOf(e.getValue());
+                      if (!val.startsWith(d + "|")) externalUsed.add(e.getKey());
+                  }
+
+                  RuneInventoryStudy.Summary study = RuneInventoryStudy.analyze(all, externalUsed);
+                  card("Equipa: " + d + "\nEstudo: " + study.totalRunes + " runas (" + study.freeRunes + " livres)\n"
+                      + (study.bottlenecks.isEmpty() ? "Cobertura OK" : "Gargalos: " + String.join(" • ", study.bottlenecks)), 0xFFAB47BC);
 
                   button(list, "Escolher monstros (até 5)", () -> {
                       String[] names = new TreeSet<>(getSharedPreferences("mobs", 0).getAll().keySet()).toArray(new String[0]);
@@ -780,15 +943,7 @@ jobs:
                   int[] roles = new int[mobs.size()];
                   for (int i = 0; i < mobs.size(); i++) roles[i] = p.getInt(d + "_" + mobs.get(i), 0);
 
-                  // Bloqueia runas já reservadas noutras masmorras
-                  Set<String> externalUsed = new HashSet<>();
-                  android.content.SharedPreferences plan = getSharedPreferences("plan", 0);
-                  for (Map.Entry<String, ?> e : plan.getAll().entrySet()) {
-                      String val = String.valueOf(e.getValue());
-                      if (!val.startsWith(d + "|")) externalUsed.add(e.getKey());
-                  }
-
-                  List<TeamBuilder.BuiltMonster> built = TeamBuilder.buildTeam(mobs, allRunes(), externalUsed, roles);
+                  List<TeamBuilder.BuiltMonster> built = TeamBuilder.buildTeam(mobs, all, externalUsed, roles);
                   Map<String, String> marks = new HashMap<>();
 
                   int order = 1;
@@ -802,10 +957,8 @@ jobs:
                       StringBuilder sb = new StringBuilder();
                       sb.append("#").append(order++).append(" ").append(bm.mob)
                         .append(" • ~").append(bm.estSpeed).append(" VEL • ").append(bm.spec.name)
-                        .append(" (toca para trocar perfil)\n");
-                      sb.append("Sets: ")
-                        .append(bm.spec.fourSet).append(bm.fourOk ? " ✓" : " ✗").append(" | ")
-                        .append(bm.spec.twoSet).append(bm.twoOk ? " ✓" : " ✗");
+                        .append(" (toca para trocar função)\n");
+                      sb.append("Sets fechados: 4p=").append(bm.complete4pSets).append(" | 2p=").append(bm.complete2pSets);
 
                       for (int s = 0; s < 6; s++) {
                           Rune r = bm.slots[s];
@@ -820,7 +973,7 @@ jobs:
                       if (!bm.improvements.isEmpty()) {
                           sb.append("\nMelhorar: ").append(String.join(" • ", bm.improvements));
                       }
-                      int color = (bm.fourOk && bm.twoOk) ? 0xFF2E7D32 : 0xFFFFCA28;
+                      int color = (bm.complete4pSets >= 1 && bm.complete2pSets >= 1) ? 0xFF2E7D32 : 0xFFFFCA28;
                       card(sb.toString(), color).setOnClickListener(v -> {
                           p.edit().putInt(d + "_" + bm.mob, nextRole).apply();
                           team(d);
@@ -839,36 +992,6 @@ jobs:
                           Toast.makeText(this, marks.size() + " runas reservadas para " + d, Toast.LENGTH_SHORT).show();
                       });
                   }
-              }
-
-              void ai() {
-                  list.removeAllViews();
-                  android.content.SharedPreferences p = getSharedPreferences("ai", 0);
-                  card("Chave API guardada localmente (Anthropic ou Groq).", 0xFF888888);
-                  EditText key = new EditText(this);
-                  key.setHint("Chave da API (sk-ant-... ou gsk_...)");
-                  key.setText(p.getString("key", ""));
-                  key.setTextColor(0xFFFFFFFF);
-                  key.setHintTextColor(0xFF888888);
-                  key.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-                  list.addView(key);
-
-                  EditText model = new EditText(this);
-                  model.setHint("Modelo (opcional)");
-                  model.setText(p.getString("model", ""));
-                  model.setTextColor(0xFFFFFFFF);
-                  model.setHintTextColor(0xFF888888);
-                  list.addView(model);
-
-                  button(list, "Guardar configuração", () -> {
-                      p.edit().putString("key", key.getText().toString().trim())
-                          .putString("model", model.getText().toString().trim()).apply();
-                      Toast.makeText(this, "Guardado.", Toast.LENGTH_SHORT).show();
-                  });
-                  button(list, "Apagar chave", () -> {
-                      p.edit().remove("key").apply();
-                      ai();
-                  });
               }
           }
           EOF
