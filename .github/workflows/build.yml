@@ -10,6 +10,15 @@ jobs:
         with: {gradle-version: '8.7'}
       - uses: actions/cache@v4
         with: {path: ~/.android/debug.keystore, key: chave-runas}
+      - name: Chave fixa
+        env:
+          CHAVE: ${{ secrets.DEBUG_KEYSTORE }}
+        run: |
+          if [ -n "$CHAVE" ]; then
+            mkdir -p ~/.android
+            echo "$CHAVE" | base64 -d > ~/.android/debug.keystore
+            echo "TEM_CHAVE=1" >> $GITHUB_ENV
+          fi
       - name: Criar projeto
         run: |
           mkdir -p app/src/main/java/pt/runas
@@ -27,7 +36,7 @@ jobs:
           android {
               namespace 'pt.runas'
               compileSdk 34
-              defaultConfig { applicationId 'pt.runas'; minSdk 26; targetSdk 34; versionCode 27; versionName '3.8' }
+              defaultConfig { applicationId 'pt.runas'; minSdk 26; targetSdk 34; versionCode 30; versionName '4.1' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -82,6 +91,7 @@ jobs:
               public double efficiencyMargin;
               public String stars = "?";
               public String lastDiff = "";
+              public String rarity = "?";
 
               static final Pattern STAT = Pattern.compile("(hp|atq|def|vel|taxa crit|dano crit|res|precisao)\\.?\\D*?\\+\\s*(\\d+)\\s*(%?)");
 
@@ -91,17 +101,34 @@ jobs:
                       .replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT);
               }
 
-              public String computeId() {
-                  StringBuilder sb = new StringBuilder(set).append('|').append(slot).append('|').append(clean(mainStat));
-                  List<String> keys = new ArrayList<>();
-                  for (String sub : subs) {
-                      Matcher m = STAT.matcher(clean(sub));
-                      if (m.find()) keys.add(m.group(1) + m.group(3));
-                  }
-                  Collections.sort(keys);
-                  for (String k : keys) sb.append('|').append(k);
-                  return sb.toString();
+          public String computeId() {
+              return set + "|" + slot + "|" + level + "|" + clean(mainStat) + "|" + clean(String.join("|", subs));
+          }
+
+          static String mainKey(Rune r) {
+              Matcher m = STAT.matcher(clean(r.mainStat));
+              return m.find() ? m.group(1) + m.group(3) : clean(r.mainStat);
+          }
+
+          // true se "now" pode ser a runa "old" depois de upgrade, grind ou gema
+          public static boolean sameRune(Rune old, Rune now) {
+              if (old.slot != now.slot || now.level < old.level || !old.set.equals(now.set)) return false;
+              if (!old.stars.equals(now.stars) || !mainKey(old).equals(mainKey(now))) return false;
+              Map<String, Integer> a = subMap(old), b = subMap(now);
+              int marks = 0;
+              for (String x : now.subs) if (x.contains("[")) marks++;
+              int changed = 0, missing = 0;
+              for (Map.Entry<String, Integer> e : a.entrySet()) {
+                  Integer v = b.get(e.getKey());
+                  if (v == null) missing++;
+                  else if (v < e.getValue()) return false;
+                  else if (v > e.getValue()) changed++;
               }
+              for (String k : b.keySet()) if (!a.containsKey(k)) changed++;
+              int rolls = Math.min(now.level, 12) / 3 - Math.min(old.level, 12) / 3;
+              boolean gem = missing == 1 && String.join("", now.subs).contains("[gema]");
+              return (missing == 0 || gem) && changed <= rolls + marks;
+          }
 
               public String summaryLine() {
                   return set + " S" + slot + " +" + level + " • " + stars + "★ • " + mainStat;
@@ -141,6 +168,7 @@ jobs:
                       j.put("effMargin", efficiencyMargin);
                       j.put("stars", stars);
                       j.put("diff", lastDiff);
+                      j.put("rar", rarity);
                       JSONArray arr = new JSONArray();
                       for (String s : subs) arr.put(s);
                       j.put("subs", arr);
@@ -164,6 +192,7 @@ jobs:
                       r.efficiencyMargin = j.optDouble("effMargin", 0);
                       r.stars = j.optString("stars", "?");
                       r.lastDiff = j.optString("diff", "");
+                      r.rarity = j.optString("rar", "?");
                       JSONArray arr = j.optJSONArray("subs");
                       if (arr != null) {
                           for (int i = 0; i < arr.length(); i++) r.subs.add(arr.optString(i));
@@ -797,6 +826,10 @@ jobs:
                   button(nav, "Equipas", this::teams);
                   button(nav, "IA", this::ai);
                   root.addView(nav);
+                  LinearLayout io = new LinearLayout(this);
+                  button(io, "Exportar cópia", () -> pick(Intent.ACTION_CREATE_DOCUMENT, 2));
+                  button(io, "Importar cópia", () -> pick(Intent.ACTION_OPEN_DOCUMENT, 3));
+                  root.addView(io);
 
                   list = new LinearLayout(this);
                   list.setOrientation(1);
@@ -812,7 +845,51 @@ jobs:
                   if (showMobs) mobs(); else runes();
               }
 
-              @Override protected void onActivityResult(int req, int res, Intent data) {
+          void pick(String action, int req) {
+              startActivityForResult(new Intent(action).addCategory(Intent.CATEGORY_OPENABLE)
+                  .setType("*/*").putExtra(Intent.EXTRA_TITLE, "runas_backup.json"), req);
+          }
+
+          void backup(Uri uri, boolean save) {
+              String[] names = {"db", "mobs", "plan", "equipped", "rules", "teams"};
+              try {
+                  if (save) {
+                      org.json.JSONObject all = new org.json.JSONObject();
+                      for (String n : names) all.put(n, new org.json.JSONObject(getSharedPreferences(n, 0).getAll()));
+                      try (java.io.OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                          out.write(all.toString().getBytes("UTF-8"));
+                      }
+                  } else {
+                      java.io.ByteArrayOutputStream buf = new java.io.ByteArrayOutputStream();
+                      try (java.io.InputStream in = getContentResolver().openInputStream(uri)) {
+                          byte[] part = new byte[8192];
+                          for (int n; (n = in.read(part)) > 0; ) buf.write(part, 0, n);
+                      }
+                      org.json.JSONObject all = new org.json.JSONObject(buf.toString("UTF-8"));
+                      for (String n : names) {
+                          org.json.JSONObject sec = all.getJSONObject(n);
+                          android.content.SharedPreferences.Editor ed = getSharedPreferences(n, 0).edit().clear();
+                          for (Iterator<String> it = sec.keys(); it.hasNext(); ) {
+                              String k = it.next();
+                              if (n.equals("teams") && k.contains("_")) ed.putInt(k, sec.getInt(k));
+                              else ed.putString(k, sec.getString(k));
+                          }
+                          ed.apply();
+                      }
+                      load(this);
+                      runes();
+                  }
+                  Toast.makeText(this, "Feito.", Toast.LENGTH_SHORT).show();
+              } catch (Exception e) {
+                  Toast.makeText(this, "Erro: " + e.getMessage(), Toast.LENGTH_LONG).show();
+              }
+          }
+
+          @Override protected void onActivityResult(int req, int res, Intent data) {
+                  if (req != 1) {
+                      if (res == RESULT_OK && data != null) backup(data.getData(), req == 2);
+                      return;
+                  }
                   if (res != RESULT_OK || data == null) return;
                   startForegroundService(new Intent(this, Overlay.class).putExtra("code", res).putExtra("data", data));
                   moveTaskToBack(true);
@@ -1317,7 +1394,7 @@ jobs:
                       TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
                           .process(InputImage.fromBitmap(crop, 0))
                           .addOnSuccessListener(t -> {
-                              analyse(t, h);
+                              analyse(t, h, crop);
                               busy = false;
                           })
                           .addOnFailureListener(e -> { busy = false; });
@@ -1328,7 +1405,19 @@ jobs:
                   }
               }
 
-              void analyse(Text text, int h) {
+          static double orange(Bitmap b, int x0, int x1, Rect r) {
+              int hit = 0, all = 0;
+              for (int x = Math.max(0, x0); x < Math.min(b.getWidth(), x1); x += 2) {
+                  for (int y = Math.max(0, r.top); y < Math.min(b.getHeight(), r.bottom); y += 2) {
+                      int c = b.getPixel(x, y);
+                      all++;
+                      if (Color.red(c) > 185 && Color.green(c) > 95 && Color.green(c) < 185 && Color.blue(c) < 100) hit++;
+                  }
+              }
+              return all == 0 ? 0 : (double) hit / all;
+          }
+
+              void analyse(Text text, int h, Bitmap img) {
                   List<Text.Line> lines = new ArrayList<>();
                   for (Text.TextBlock bl : text.getTextBlocks()) {
                       for (Text.Line l : bl.getLines()) {
@@ -1386,7 +1475,10 @@ jobs:
                           r.mainStat = l.getText().trim();
                           continue;
                       }
-                      r.subs.add(l.getText().trim());
+                      String sub = l.getText().trim();
+                      if (orange(img, box.left, box.right, box) > 0.02) sub += " [grind]";
+                      if (orange(img, box.right + 4, box.right + box.height() * 2, box) > 0.04) sub += " [gema]";
+                      r.subs.add(sub);
                   }
                   if (r.mainStat == null || r.mainStat.isEmpty()) return;
 
@@ -1395,10 +1487,26 @@ jobs:
                   r.efficiencyMargin = RuneEvaluator.estimateMargin(r);
                   r.efficiencyMin = Math.max(0.0, r.efficiency - r.efficiencyMargin);
                   r.efficiencyMax = Math.min(130.0, r.efficiency + r.efficiencyMargin);
-                  r.id = r.computeId();
-
-                  android.content.SharedPreferences db = getSharedPreferences("db", 0);
-                  Rune previous = Rune.parseAny(db.getString(r.id, null));
+          for (Text.Line l : lines) {
+              String t = Rune.clean(l.getText()).trim();
+              if (t.matches("normal|magic|rare|hero|legend")) r.rarity = t;
+          }
+          r.id = r.computeId();
+          android.content.SharedPreferences db = getSharedPreferences("db", 0);
+          Rune previous = null;
+          String oldKey = null;
+          for (Map.Entry<String, ?> e : db.getAll().entrySet()) {
+              Rune o = Rune.parseAny(String.valueOf(e.getValue()));
+              if (o == null || !Rune.sameRune(o, r)) continue;
+              if (previous == null || o.level > previous.level || e.getKey().equals(r.id)) {
+                  previous = o;
+                  oldKey = e.getKey();
+              }
+          }
+          if (previous != null) {
+              r.id = oldKey;
+              r.lastDiff = previous.lastDiff;
+          }
                   Rune.RollAnalysis roll = r.analyzeRoll(previous);
                   if (!roll.summary.isEmpty()) r.lastDiff = roll.summary;
                   db.edit().putString(r.id, r.toJson()).apply();
@@ -1427,7 +1535,18 @@ jobs:
                   String diffLine = r.lastDiff.isEmpty() ? "" : "\nΔ " + r.lastDiff;
                   String rangeLine = String.format(Locale.ROOT, "Efic. aprox.: %.0f%% (%.0f–%.0f%%, ±%.0f%%)",
                       r.efficiency, v.effMin, v.effMax, v.margin);
-                  panel.setText(r.summaryLine() + "\n" + v.label + ": " + v.reason
+          int total = 0, better = 0;
+          double sum = 0;
+          for (Object o : db.getAll().values()) {
+              Rune x = Rune.parseAny(String.valueOf(o));
+              if (x == null || x.slot != r.slot || !x.set.equals(r.set)) continue;
+              total++;
+              sum += x.efficiency;
+              if (x.efficiency > r.efficiency) better++;
+          }
+          String account = total < 2 ? "" : String.format(Locale.ROOT, "\n%d.ª de %d %s S%d (média %.0f%%)",
+              better + 1, total, r.set, r.slot, sum / total);
+                  panel.setText(account.trim() + "\n" + r.summaryLine() + "\n" + v.label + ": " + v.reason
                       + "\n" + rangeLine + diffLine + "\n(toca para fechar)");
                   panel.setVisibility(View.VISIBLE);
               }
@@ -1448,6 +1567,11 @@ jobs:
           }
           EOF
       - run: gradle assembleDebug
+      - if: env.TEM_CHAVE != '1' && github.event.repository.private
+        run: base64 -w0 ~/.android/debug.keystore > chave.txt
+      - if: env.TEM_CHAVE != '1' && github.event.repository.private
+        uses: actions/upload-artifact@v4
+        with: {name: chave-apagar-depois, path: chave.txt, retention-days: 1}
       - uses: actions/upload-artifact@v4
         with:
           name: runas-apk
