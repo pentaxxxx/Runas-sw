@@ -36,7 +36,7 @@ jobs:
           android {
               namespace 'pt.runas'
               compileSdk 34
-              defaultConfig { applicationId 'pt.runas'; minSdk 26; targetSdk 34; versionCode 32; versionName '4.2' }
+              defaultConfig { applicationId 'pt.runas'; minSdk 26; targetSdk 34; versionCode 36; versionName '4.6' }
           }
           dependencies { implementation 'com.google.mlkit:text-recognition:16.0.1' }
           EOF
@@ -72,40 +72,22 @@ jobs:
 
           public class Rune {
               public static class RollAnalysis {
-                  public final String summary;
-                  public final int quality; // 1 = BOM, 0 = NEUTRO, -1 = PERDEU (flat)
-                  public final boolean stop; // true se deve parar/vender agora
-                  public final String alert; // texto curto para notificação
-
+                  public final String summary; public final int quality; public final boolean stop; public final String alert;
                   public RollAnalysis(String summary, int quality, boolean stop, String alert) {
-                      this.summary = summary;
-                      this.quality = quality;
-                      this.stop = stop;
-                      this.alert = alert;
+                      this.summary = summary; this.quality = quality; this.stop = stop; this.alert = alert;
                   }
               }
 
-              public String id;
-              public String set;
-              public int slot;
-              public int level;
-              public String mainStat;
+              public String id, set, mainStat, stars = "?", lastDiff = "", rarity = "?";
+              public int slot, level;
               public List<String> subs = new ArrayList<>();
-              public double efficiency;
-              public double efficiencyMin;
-              public double efficiencyMax;
-              public double efficiencyMargin;
-              public double potential;
-              public String stars = "?";
-              public String lastDiff = "";
-              public String rarity = "?";
+              public double efficiency, efficiencyMin, efficiencyMax, efficiencyMargin, potential;
 
               static final Pattern STAT = Pattern.compile("(hp|atq|def|vel|taxa crit|dano crit|res|precisao)\\.?\\D*?\\+\\s*(\\d+)\\s*(%?)");
 
               public static String clean(String s) {
                   if (s == null) return "";
-                  return Normalizer.normalize(s, Normalizer.Form.NFD)
-                      .replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT);
+                  return Normalizer.normalize(s, Normalizer.Form.NFD).replaceAll("\\p{M}", "").toLowerCase(Locale.ROOT);
               }
 
               public String computeId() {
@@ -121,8 +103,7 @@ jobs:
                   if (old.slot != now.slot || now.level < old.level || !old.set.equals(now.set)) return false;
                   if (!old.stars.equals(now.stars) || !mainKey(old).equals(mainKey(now))) return false;
                   Map<String, Integer> a = subMap(old), b = subMap(now);
-                  int marks = 0;
-                  for (String x : now.subs) if (x.contains("[")) marks++;
+                  int marks = 0; for (String x : now.subs) if (x.contains("[")) marks++;
                   int changed = 0, missing = 0;
                   for (Map.Entry<String, Integer> e : a.entrySet()) {
                       Integer v = b.get(e.getKey());
@@ -136,13 +117,9 @@ jobs:
                   return (missing == 0 || gem) && changed <= rolls + marks;
               }
 
-              public String summaryLine() {
-                  return set + " S" + slot + " +" + level + " • " + stars + "★ • " + mainStat;
-              }
-
-              public String subsInline() {
-                  return String.join(" · ", subs);
-              }
+              public String summaryLine() { return set + " S" + slot + " +" + level + " • " + stars + "★ • " + mainStat; }
+              public String subsInline() { return String.join(" · ", subs); }
+              public String shortPlan() { return "S" + slot + ": " + set + " +" + level + " (" + mainStat + ") | " + subsInline(); }
 
               public int speedValue() {
                   for (String sub : subs) {
@@ -168,10 +145,8 @@ jobs:
                       j.put("effMin", efficiencyMin); j.put("effMax", efficiencyMax);
                       j.put("effMargin", efficiencyMargin); j.put("pot", potential);
                       j.put("stars", stars); j.put("diff", lastDiff); j.put("rar", rarity);
-                      JSONArray arr = new JSONArray();
-                      for (String s : subs) arr.put(s);
-                      j.put("subs", arr);
-                      return j.toString();
+                      JSONArray arr = new JSONArray(); for (String s : subs) arr.put(s);
+                      j.put("subs", arr); return j.toString();
                   } catch (Exception e) { return "{}"; }
               }
 
@@ -179,18 +154,11 @@ jobs:
                   try {
                       JSONObject j = new JSONObject(raw);
                       Rune r = new Rune();
-                      r.set = j.optString("set", "?");
-                      r.slot = j.optInt("slot", 0);
-                      r.level = j.optInt("level", 0);
-                      r.mainStat = j.optString("main", "");
-                      r.efficiency = j.optDouble("eff", 0);
-                      r.efficiencyMin = j.optDouble("effMin", r.efficiency);
-                      r.efficiencyMax = j.optDouble("effMax", r.efficiency);
-                      r.efficiencyMargin = j.optDouble("effMargin", 0);
-                      r.potential = j.optDouble("pot", r.efficiency);
-                      r.stars = j.optString("stars", "?");
-                      r.lastDiff = j.optString("diff", "");
-                      r.rarity = j.optString("rar", "?");
+                      r.set = j.optString("set", "?"); r.slot = j.optInt("slot", 0); r.level = j.optInt("level", 0);
+                      r.mainStat = j.optString("main", ""); r.efficiency = j.optDouble("eff", 0);
+                      r.efficiencyMin = j.optDouble("effMin", r.efficiency); r.efficiencyMax = j.optDouble("effMax", r.efficiency);
+                      r.efficiencyMargin = j.optDouble("effMargin", 0); r.potential = j.optDouble("pot", r.efficiency);
+                      r.stars = j.optString("stars", "?"); r.lastDiff = j.optString("diff", ""); r.rarity = j.optString("rar", "?");
                       JSONArray arr = j.optJSONArray("subs");
                       if (arr != null) for (int i = 0; i < arr.length(); i++) r.subs.add(arr.optString(i));
                       r.id = j.optString("id", r.computeId());
@@ -201,29 +169,21 @@ jobs:
 
               public static Rune fromLegacy(String raw) {
                   try {
-                      String[] f = raw.split(";");
-                      if (f.length < 5) return null;
-                      Rune r = new Rune();
-                      r.set = f[0].trim();
-                      r.slot = Integer.parseInt(f[1].trim());
-                      r.level = Integer.parseInt(f[2].trim());
-                      r.efficiency = Double.parseDouble(f[3].trim());
+                      String[] f = raw.split(";"); if (f.length < 5) return null;
+                      Rune r = new Rune(); r.set = f[0].trim(); r.slot = Integer.parseInt(f[1].trim());
+                      r.level = Integer.parseInt(f[2].trim()); r.efficiency = Double.parseDouble(f[3].trim());
                       String[] parts = f[4].split(",");
                       for (String p : parts) {
                           String t = p.replace("Principal:", "").replace("•", "").trim();
                           if (t.isEmpty()) continue;
-                          if (r.mainStat == null || r.mainStat.isEmpty()) r.mainStat = t;
-                          else r.subs.add(t);
+                          if (r.mainStat == null || r.mainStat.isEmpty()) r.mainStat = t; else r.subs.add(t);
                       }
                       if (r.slot < 1 || r.slot > 6 || r.mainStat == null || r.mainStat.isEmpty()) return null;
-                      r.stars = RuneEvaluator.stars(r);
-                      r.efficiency = RuneEvaluator.estimateEfficiency(r);
+                      r.stars = RuneEvaluator.stars(r); r.efficiency = RuneEvaluator.estimateEfficiency(r);
                       r.efficiencyMargin = RuneEvaluator.estimateMargin(r);
                       r.efficiencyMin = Math.max(0.0, r.efficiency - r.efficiencyMargin);
                       r.efficiencyMax = Math.min(130.0, r.efficiency + r.efficiencyMargin);
-                      r.potential = RuneEvaluator.potential(r);
-                      r.id = r.computeId();
-                      return r;
+                      r.potential = RuneEvaluator.potential(r); r.id = r.computeId(); return r;
                   } catch (Exception e) { return null; }
               }
 
@@ -233,51 +193,29 @@ jobs:
               }
 
               public RollAnalysis analyzeRoll(Rune previous) {
-                  if (previous == null || level <= previous.level)
-                      return new RollAnalysis("", 0, false, "");
-                  Map<String, Integer> oldMap = subMap(previous);
-                  Map<String, Integer> newMap = subMap(this);
-                  List<String> notes = new ArrayList<>();
-                  int quality = 0;
-                  boolean stop = false;
-
+                  if (previous == null || level <= previous.level) return new RollAnalysis("", 0, false, "");
+                  Map<String, Integer> oldMap = subMap(previous), newMap = subMap(this);
+                  List<String> notes = new ArrayList<>(); int quality = 0; boolean stop = false;
                   for (Map.Entry<String, Integer> e : newMap.entrySet()) {
-                      String key = e.getKey();
-                      int now = e.getValue();
-                      int before = oldMap.getOrDefault(key, 0);
-                      int delta = now - before;
+                      String key = e.getKey(); int now = e.getValue();
+                      int before = oldMap.getOrDefault(key, 0), delta = now - before;
                       if (delta <= 0) continue;
-
-                      boolean pct = key.endsWith("%");
-                      String baseKey = clean(key.replace("%", ""));
+                      boolean pct = key.endsWith("%"); String baseKey = clean(key.replace("%", ""));
                       boolean isFlatTrash = !pct && ("hp".equals(baseKey) || "atq".equals(baseKey) || "def".equals(baseKey));
-                      if (isFlatTrash) {
-                          notes.add("↓ " + key + " +" + delta + " (flat)");
-                          quality = -1;
-                          stop = true;
-                      } else {
-                          double maxRoll = ("vel".equals(baseKey) || "taxa crit".equals(baseKey)) ? 6.0
-                              : ("dano crit".equals(baseKey) ? 7.0 : 8.0);
+                      if (isFlatTrash) { notes.add("↓ " + key + " +" + delta + " (flat)"); quality = -1; stop = true; }
+                      else {
+                          double maxRoll = ("vel".equals(baseKey) || "taxa crit".equals(baseKey)) ? 6.0 : ("dano crit".equals(baseKey) ? 7.0 : 8.0);
                           double pctOfMax = (delta / maxRoll) * 100.0;
-                          if (pctOfMax >= 75.0) {
-                              notes.add("↑ " + key + " +" + delta + " (bom)");
-                              if (quality != -1) quality = 1;
-                          } else {
-                              notes.add("→ " + key + " +" + delta + " (baixo)");
-                          }
+                          if (pctOfMax >= 75.0) { notes.add("↑ " + key + " +" + delta + " (bom)"); if (quality != -1) quality = 1; }
+                          else notes.add("→ " + key + " +" + delta + " (baixo)");
                       }
                   }
-
                   String summary = String.join(", ", notes);
-                  String alert = "";
-                  if (stop) alert = "PARAR: roll em flat (" + summary + ")";
-                  else if (quality == 1) alert = "BOM: " + summary;
-                  else if (!summary.isEmpty()) alert = "ATENÇÃO: " + summary;
+                  String alert = stop ? "PARAR: roll em flat (" + summary + ")" : (quality == 1 ? "BOM: " + summary : (!summary.isEmpty() ? "ATENÇÃO: " + summary : ""));
                   return new RollAnalysis(summary, quality, stop, alert);
               }
 
               public String compareDiff(Rune previous) { return analyzeRoll(previous).summary; }
-
               static Map<String, Integer> subMap(Rune r) {
                   Map<String, Integer> map = new LinkedHashMap<>();
                   for (String sub : r.subs) {
@@ -297,15 +235,8 @@ jobs:
 
           public class RuneEvaluator {
               public static class Verdict {
-                  public final int group;
-                  public final String label;
-                  public final String reason;
-                  public final int color;
-                  public final double potential;
-                  public final double effMin;
-                  public final double effMax;
-                  public final double margin;
-
+                  public final int group; public final String label, reason; public final int color;
+                  public final double potential, effMin, effMax, margin;
                   public Verdict(int group, String label, String reason, int color,
                                  double potential, double effMin, double effMax, double margin) {
                       this.group = group; this.label = label; this.reason = reason; this.color = color;
@@ -317,27 +248,24 @@ jobs:
               public static Set<String> plannedIds = new HashSet<>();
               public static Map<String, String> plannedOwners = new HashMap<>();
 
-              // Fórmula SWOP (Barion): max por stat
               static double referenceMax(String key, boolean pct) {
                   if ("vel".equals(key)) return 30.0;
                   if ("taxa crit".equals(key)) return 30.0;
                   if ("dano crit".equals(key)) return 35.0;
                   if (pct || "res".equals(key) || "precisao".equals(key)) return 40.0;
                   if ("hp".equals(key)) return 1875.0;
-                  return 100.0; // atq/def flat
+                  return 100.0;
               }
 
-              // Eficiência SWOP pura (halveFlats = 0.5)
               public static double estimateEfficiency(Rune r) {
                   double subSum = 0.0;
                   for (String sub : r.subs) {
                       Matcher m = Rune.STAT.matcher(Rune.clean(sub));
                       if (!m.find()) continue;
-                      String key = m.group(1);
-                      double val = Double.parseDouble(m.group(2));
+                      String key = m.group(1); double val = Double.parseDouble(m.group(2));
                       boolean pct = "%".equals(m.group(3));
                       boolean flat = !pct && ("hp".equals(key) || "atq".equals(key) || "def".equals(key));
-                      double weight = flat ? 0.5 : 1.0; // halveFlats do SWOP
+                      double weight = flat ? 0.5 : 1.0;
                       subSum += weight * (val / referenceMax(key, pct));
                   }
                   double mainWeight = "6".equals(r.stars) ? 1.0 : ("5".equals(r.stars) ? 0.85 : 0.70);
@@ -346,26 +274,22 @@ jobs:
 
               public static double estimateMargin(Rune r) {
                   double margin = 4.0;
-                  if ("?".equals(r.stars) || "4-".equals(r.stars)) margin += 5.0;
-                  else if ("5".equals(r.stars)) margin += 2.5;
+                  if ("?".equals(r.stars) || "4-".equals(r.stars)) margin += 5.0; else if ("5".equals(r.stars)) margin += 2.5;
                   if (r.subs.size() < 3) margin += 3.0;
                   for (String sub : r.subs) {
                       Matcher m = Rune.STAT.matcher(Rune.clean(sub));
                       if (!m.find()) continue;
-                      String key = m.group(1);
-                      double val = Double.parseDouble(m.group(2));
-                      boolean pct = "%".equals(m.group(3));
-                      double maxWithoutGrind = referenceMax(key, pct);
+                      String key = m.group(1); double val = Double.parseDouble(m.group(2));
+                      boolean pct = "%".equals(m.group(3)); double maxWithoutGrind = referenceMax(key, pct);
                       if (r.level < 12 && val > maxWithoutGrind * 0.75) margin += 3.0;
                       if (r.level >= 12 && val > maxWithoutGrind) margin += 2.5;
                   }
                   return Math.min(18.0, margin);
               }
 
-              // Potencial máximo (estima rolls restantes até +15 com base em SWOP maxRolls)
               public static double potential(Rune r) {
-                  int rollsLeft = Math.max(0, 5 - r.level / 3); // +0,+3,+6,+9,+12 até +15
-                  double bestRollPct = 6.0 / 30.0 / 2.8 * 100.0; // 6 SPD sobre 30 = melhor roll padrão
+                  int rollsLeft = Math.max(0, 5 - r.level / 3);
+                  double bestRollPct = 6.0 / 30.0 / 2.8 * 100.0;
                   return estimateEfficiency(r) + rollsLeft * bestRollPct;
               }
 
@@ -387,12 +311,9 @@ jobs:
               }
 
               public static Verdict evaluate(Rune r, int minForSlot, boolean isPlanned) {
-                  double eff = estimateEfficiency(r);
-                  double margin = estimateMargin(r);
-                  double effMin = Math.max(0.0, eff - margin);
-                  double effMax = Math.min(130.0, eff + margin);
-                  double pot = potential(r);
-                  int spd = r.speedValue();
+                  double eff = estimateEfficiency(r), margin = estimateMargin(r);
+                  double effMin = Math.max(0.0, eff - margin), effMax = Math.min(130.0, eff + margin);
+                  double pot = potential(r); int spd = r.speedValue();
                   int nextMilestone = r.level < 3 ? 3 : r.level < 6 ? 6 : r.level < 9 ? 9 : 12;
 
                   if (isPlanned) {
@@ -400,48 +321,35 @@ jobs:
                       String tag = (owner != null && !owner.isEmpty()) ? "Para " + owner : "Reservada para equipa";
                       return new Verdict(2, "EQUIPA", tag, 0xFF00ACC1, pot, effMin, effMax, margin);
                   }
-                  if (spd >= 12) {
-                      return new Verdict(1, "GUARDAR", "VEL alta (+" + spd + ")", 0xFF2E7D32, pot, effMin, effMax, margin);
-                  }
+                  if (spd >= 12) return new Verdict(1, "GUARDAR", "VEL alta (+" + spd + ")", 0xFF2E7D32, pot, effMin, effMax, margin);
                   if (r.isFlatEvenMain()) {
-                      if (spd >= 5 && r.level < 6) {
+                      if (spd >= 5 && r.level < 6)
                           return new Verdict(0, "RODAR +" + nextMilestone, "Flat mas tem VEL +" + spd, 0xFF1565C0, pot, effMin, effMax, margin);
-                      }
                       return new Verdict(3, "VENDER", "Principal flat no slot " + r.slot, 0xFFC62828, pot, effMin, effMax, margin);
                   }
 
-                  int goodSubs = countGoodSubs(r);
-                  int flatSubs = countFlatSubs(r);
-
+                  int goodSubs = countGoodSubs(r), flatSubs = countFlatSubs(r);
                   if (r.level >= 3 && r.level < 12) {
-                      if (r.level == 3 && !r.lastDiff.isEmpty() && flatSubs >= 1 && spd < 6 && effMax < minForSlot - 10) {
+                      if (r.level == 3 && !r.lastDiff.isEmpty() && flatSubs >= 1 && spd < 6 && effMax < minForSlot - 10)
                           return new Verdict(3, "PARAR/VENDER", "+3 em flat ou baixo (" + r.lastDiff + ")", 0xFFC62828, pot, effMin, effMax, margin);
-                      }
-                      if (r.level >= 6 && effMax < minForSlot - 15 && spd < 8 && goodSubs <= 1) {
+                      if (r.level >= 6 && effMax < minForSlot - 15 && spd < 8 && goodSubs <= 1)
                           return new Verdict(3, "PARAR/VENDER", "+" + r.level + ": efic. baixa (~" + Math.round(eff) + "% ±" + Math.round(margin) + "%)", 0xFFC62828, pot, effMin, effMax, margin);
-                      }
-                      if (r.level >= 6 && pot >= minForSlot + 5 && (goodSubs >= 2 || spd >= 9)) {
+                      if (r.level >= 6 && pot >= minForSlot + 5 && (goodSubs >= 2 || spd >= 9))
                           return new Verdict(0, "SUBIR +" + nextMilestone, "+" + r.level + ": bom rumo (pot. ~" + Math.round(pot) + "%)", 0xFF1565C0, pot, effMin, effMax, margin);
-                      }
-                      if (r.level >= 9 && effMax < minForSlot - 6 && spd < 10) {
+                      if (r.level >= 9 && effMax < minForSlot - 6 && spd < 10)
                           return new Verdict(3, "PARAR/VENDER", "+9: abaixo do mínimo", 0xFFC62828, pot, effMin, effMax, margin);
-                      }
-                      if (pot < minForSlot && flatSubs >= 2 && spd < 5) {
+                      if (pot < minForSlot && flatSubs >= 2 && spd < 5)
                           return new Verdict(3, "PARAR/VENDER", "Muitos flats e pot. ~" + Math.round(pot) + "%", 0xFFC62828, pot, effMin, effMax, margin);
-                      }
                       return new Verdict(0, "RODAR +" + nextMilestone, "Pot. ~" + Math.round(pot) + "% (±" + Math.round(margin) + "%)", 0xFF1565C0, pot, effMin, effMax, margin);
                   }
 
                   if (r.level >= 12) {
-                      if (effMin >= minForSlot) {
+                      if (effMin >= minForSlot)
                           return new Verdict(1, "GUARDAR", "Efic. ~" + Math.round(eff) + "% (±" + Math.round(margin) + "%)", 0xFF2E7D32, pot, effMin, effMax, margin);
-                      }
                       return new Verdict(2, "USAR/TROCAR", "Efic. ~" + Math.round(eff) + "% (±" + Math.round(margin) + "%)", 0xFF8D6E00, pot, effMin, effMax, margin);
                   }
-
-                  if (pot < minForSlot - 4) {
+                  if (pot < minForSlot - 4)
                       return new Verdict(3, "VENDER", "Pot. baixa (~" + Math.round(pot) + "%)", 0xFFC62828, pot, effMin, effMax, margin);
-                  }
                   return new Verdict(0, "RODAR +3", "Testar +3 (pot. ~" + Math.round(pot) + "%)", 0xFF1565C0, pot, effMin, effMax, margin);
               }
 
@@ -475,15 +383,14 @@ jobs:
           import java.util.*;
           public class RuneInventoryStudy {
               public static class Summary {
-                  public final int totalRunes; public final int freeRunes;
+                  public final int totalRunes, freeRunes;
                   public final int[] perSlot = new int[7];
                   public final Map<String, Integer> sets = new TreeMap<>();
                   public final List<String> bottlenecks = new ArrayList<>();
                   public Summary(int total, int free) { this.totalRunes = total; this.freeRunes = free; }
               }
               public static Summary analyze(List<Rune> all, Set<String> blockedIds) {
-                  int free = 0;
-                  for (Rune r : all) if (!blockedIds.contains(r.id)) free++;
+                  int free = 0; for (Rune r : all) if (!blockedIds.contains(r.id)) free++;
                   Summary s = new Summary(all.size(), free);
                   for (Rune r : all) {
                       s.perSlot[r.slot]++;
@@ -504,34 +411,50 @@ jobs:
           package pt.runas;
           import java.util.*;
           import java.util.regex.*;
+
           public class TeamBuilder {
               public static class BuildSpec {
-                  public final String name; public final String fourSet; public final String twoSet;
+                  public final String name, fourSet, twoSet;
                   public final String[] slot2Mains, slot4Mains, slot6Mains;
                   public final double wSpd, wCr, wCd, wHp, wAtk, wDef;
+                  public final int targetSpeed;
                   public BuildSpec(String name, String fourSet, String twoSet,
                                    String[] s2, String[] s4, String[] s6,
-                                   double wSpd, double wCr, double wCd, double wHp, double wAtk, double wDef) {
+                                   double wSpd, double wCr, double wCd, double wHp, double wAtk, double wDef, int targetSpeed) {
                       this.name = name; this.fourSet = fourSet; this.twoSet = twoSet;
                       this.slot2Mains = s2; this.slot4Mains = s4; this.slot6Mains = s6;
                       this.wSpd = wSpd; this.wCr = wCr; this.wCd = wCd;
-                      this.wHp = wHp; this.wAtk = wAtk; this.wDef = wDef;
+                      this.wHp = wHp; this.wAtk = wAtk; this.wDef = wDef; this.targetSpeed = targetSpeed;
                   }
               }
+
               public static final BuildSpec[] SPECS = {
                   new BuildSpec("Nuker (Dano)", "FATAL", "BLADE",
                       new String[]{"atq", "vel"}, new String[]{"dano crit", "taxa crit"}, new String[]{"atq"},
-                      1.0, 1.4, 1.5, 0.2, 1.4, 0.2),
+                      1.0, 1.4, 1.5, 0.2, 1.4, 0.2, 130),
                   new BuildSpec("Suporte Rápido", "SWIFT", "ENERGY",
                       new String[]{"vel"}, new String[]{"hp", "def"}, new String[]{"hp", "def"},
-                      2.2, 0.2, 0.1, 1.2, 0.1, 1.1),
+                      2.2, 0.2, 0.1, 1.2, 0.1, 1.1, 220),
                   new BuildSpec("Controlo", "DESPAIR", "FOCUS",
                       new String[]{"vel", "hp"}, new String[]{"hp", "def"}, new String[]{"hp", "precisao"},
-                      1.7, 0.3, 0.1, 1.2, 0.2, 1.0),
+                      1.7, 0.3, 0.1, 1.2, 0.2, 1.0, 180),
                   new BuildSpec("Tanque", "ENERGY", "GUARD",
                       new String[]{"hp", "def"}, new String[]{"hp", "def"}, new String[]{"hp", "def"},
-                      0.8, 0.1, 0.1, 1.5, 0.1, 1.5)
+                      0.8, 0.1, 0.1, 1.5, 0.1, 1.5, 120),
+                  new BuildSpec("Fárme B12 (Speed)", "SWIFT", "BLADE",
+                      new String[]{"vel", "atq"}, new String[]{"dano crit", "taxa crit"}, new String[]{"atq"},
+                      2.4, 1.3, 1.4, 0.3, 1.3, 0.2, 200),
+                  new BuildSpec("Boss Killer", "VIOLENT", "FOCUS",
+                      new String[]{"atq", "hp"}, new String[]{"dano crit", "taxa crit"}, new String[]{"hp", "atq"},
+                      1.1, 1.3, 1.4, 1.0, 1.2, 0.5, 160),
+                  new BuildSpec("Raid R5 (Suporte)", "VIOLENT", "FIGHT",
+                      new String[]{"hp", "def", "vel"}, new String[]{"hp", "def"}, new String[]{"hp", "def"},
+                      1.4, 0.2, 0.1, 1.5, 0.2, 1.4, 170),
+                  new BuildSpec("Necrópole (Líder)", "VIOLENT", "SHIELD",
+                      new String[]{"vel", "hp"}, new String[]{"hp", "def"}, new String[]{"hp"},
+                      1.8, 0.3, 0.1, 1.6, 0.3, 1.0, 190)
               };
+
               public static class BuiltMonster {
                   public final String mob; public final BuildSpec spec;
                   public final Rune[] slots = new Rune[6];
@@ -543,14 +466,17 @@ jobs:
                       this.complete4pSets = c4; this.complete2pSets = c2;
                   }
               }
+
               static boolean isFourPieceSet(String set) {
                   return "SWIFT".equals(set) || "VIOLENT".equals(set) || "FATAL".equals(set)
                       || "RAGE".equals(set) || "DESPAIR".equals(set) || "VAMPIRE".equals(set);
               }
+
               static class SearchState {
                   double bestScore = -1e18; Rune[] bestSlots = new Rune[6];
                   int nodes = 0; static final int MAX_NODES = 120000;
               }
+
               public static List<BuiltMonster> buildTeam(List<String> mobs, List<Rune> pool, Set<String> alreadyUsedIds, int[] roles) {
                   Set<String> used = new HashSet<>(alreadyUsedIds);
                   List<BuiltMonster> result = new ArrayList<>();
@@ -559,48 +485,56 @@ jobs:
                       if (mob == null || mob.trim().isEmpty()) continue;
                       int role = (roles != null && idx < roles.length) ? roles[idx] : 0;
                       BuildSpec spec = SPECS[Math.max(0, Math.min(SPECS.length - 1, role))];
-                      List<List<Rune>> options = buildCandidateOptions(pool, used, spec);
-                      SearchState state = new SearchState();
-                      Rune[] current = new Rune[6];
-                      searchBestSet(options, spec, 0, 0.0, current, state);
-                      Rune[] chosen = state.bestSlots;
-                      Map<String, Integer> setCounts = new HashMap<>();
-                      for (Rune r : chosen) {
-                          if (r == null) continue;
-                          used.add(r.id);
-                          String up = r.set == null ? "" : r.set.toUpperCase(Locale.ROOT);
-                          setCounts.merge(up, 1, Integer::sum);
-                      }
-                      int c4 = 0, c2 = 0; boolean target4Ok = false, target2Ok = false;
-                      for (Map.Entry<String, Integer> e : setCounts.entrySet()) {
-                          String setName = e.getKey(); int cnt = e.getValue();
-                          if (isFourPieceSet(setName)) {
-                              int sets = cnt / 4; c4 += sets;
-                              if (sets > 0 && setName.equals(spec.fourSet)) target4Ok = true;
-                          } else {
-                              int sets = cnt / 2; c2 += sets;
-                              if (sets > 0 && setName.equals(spec.twoSet)) target2Ok = true;
-                          }
-                      }
-                      int spdSum = 0; List<String> tips = new ArrayList<>();
-                      for (int s = 0; s < 6; s++) {
-                          Rune r = chosen[s];
-                          if (r == null) { tips.add("Falta runa S" + (s + 1)); continue; }
-                          spdSum += r.speedValue();
-                          if (r.level < 12) tips.add("Subir S" + (s + 1) + " +" + r.level + "→+12");
-                          if (r.isFlatEvenMain()) tips.add("Trocar main flat S" + (s + 1));
-                      }
-                      if (!target4Ok && spec.fourSet != null) tips.add("Fechar 4p " + spec.fourSet);
-                      if (!target2Ok && spec.twoSet != null) tips.add("Fechar 2p " + spec.twoSet);
-                      int estSpeed = 100 + spdSum + (target4Ok && "SWIFT".equals(spec.fourSet) ? 25 : 0);
-                      BuiltMonster bm = new BuiltMonster(mob, spec, state.bestScore, estSpeed, c4, c2);
-                      System.arraycopy(chosen, 0, bm.slots, 0, 6);
-                      bm.improvements.addAll(tips);
+                      BuiltMonster bm = buildForMonster(mob, spec, pool, used);
+                      for (Rune r : bm.slots) if (r != null) used.add(r.id);
                       result.add(bm);
                   }
                   result.sort((a, b) -> Integer.compare(b.estSpeed, a.estSpeed));
                   return result;
               }
+
+              public static BuiltMonster buildForMonster(String mob, BuildSpec spec, List<Rune> pool, Set<String> used) {
+                  List<List<Rune>> options = buildCandidateOptions(pool, used, spec);
+                  SearchState state = new SearchState();
+                  Rune[] current = new Rune[6];
+                  searchBestSet(options, spec, 0, 0.0, current, state);
+                  Rune[] chosen = state.bestSlots;
+
+                  Map<String, Integer> setCounts = new HashMap<>();
+                  for (Rune r : chosen) {
+                      if (r == null) continue;
+                      String up = r.set == null ? "" : r.set.toUpperCase(Locale.ROOT);
+                      setCounts.merge(up, 1, Integer::sum);
+                  }
+                  int c4 = 0, c2 = 0; boolean target4Ok = false, target2Ok = false;
+                  for (Map.Entry<String, Integer> e : setCounts.entrySet()) {
+                      String setName = e.getKey(); int cnt = e.getValue();
+                      if (isFourPieceSet(setName)) {
+                          int sets = cnt / 4; c4 += sets;
+                          if (sets > 0 && setName.equals(spec.fourSet)) target4Ok = true;
+                      } else {
+                          int sets = cnt / 2; c2 += sets;
+                          if (sets > 0 && setName.equals(spec.twoSet)) target2Ok = true;
+                      }
+                  }
+                  int spdSum = 0; List<String> tips = new ArrayList<>();
+                  for (int s = 0; s < 6; s++) {
+                      Rune r = chosen[s];
+                      if (r == null) { tips.add("Falta runa S" + (s + 1)); continue; }
+                      spdSum += r.speedValue();
+                      if (r.level < 12) tips.add("Subir S" + (s + 1) + " +" + r.level + "→+12");
+                      if (r.isFlatEvenMain()) tips.add("Trocar main flat S" + (s + 1));
+                  }
+                  if (!target4Ok && spec.fourSet != null) tips.add("Fechar 4p " + spec.fourSet);
+                  if (!target2Ok && spec.twoSet != null) tips.add("Fechar 2p " + spec.twoSet);
+                  int estSpeed = 100 + spdSum + (target4Ok && "SWIFT".equals(spec.fourSet) ? 25 : 0);
+                  if (estSpeed < spec.targetSpeed) tips.add("Falta VEL: ~" + estSpeed + " (meta " + spec.targetSpeed + ")");
+                  BuiltMonster bm = new BuiltMonster(mob, spec, state.bestScore, estSpeed, c4, c2);
+                  System.arraycopy(chosen, 0, bm.slots, 0, 6);
+                  bm.improvements.addAll(tips);
+                  return bm;
+              }
+
               static List<List<Rune>> buildCandidateOptions(List<Rune> pool, Set<String> used, BuildSpec spec) {
                   List<List<Rune>> options = new ArrayList<>();
                   for (int s = 1; s <= 6; s++) {
@@ -615,19 +549,19 @@ jobs:
                   }
                   return options;
               }
+
               static void addSetTopCandidates(List<Rune> bucket, String setName, int limit, List<Rune> out) {
-                  if (setName == null) return;
-                  int added = 0;
+                  if (setName == null) return; int added = 0;
                   for (Rune r : bucket) {
                       if (added >= limit) break;
                       String up = r.set == null ? "" : r.set.toUpperCase(Locale.ROOT);
                       if (setName.equals(up) && !out.contains(r)) { out.add(r); added++; }
                   }
               }
+
               static void searchBestSet(List<List<Rune>> options, BuildSpec spec, int slotIndex,
                                         double runningScore, Rune[] current, SearchState state) {
-                  if (state.nodes >= SearchState.MAX_NODES) return;
-                  state.nodes++;
+                  if (state.nodes >= SearchState.MAX_NODES) return; state.nodes++;
                   if (slotIndex == 6) {
                       double total = runningScore + evaluateSetBonus(current, spec);
                       if (total > state.bestScore) { state.bestScore = total; System.arraycopy(current, 0, state.bestSlots, 0, 6); }
@@ -641,6 +575,7 @@ jobs:
                       if (state.nodes >= SearchState.MAX_NODES) return;
                   }
               }
+
               static double evaluateSetBonus(Rune[] slots, BuildSpec spec) {
                   Map<String, Integer> counts = new HashMap<>();
                   for (Rune r : slots) {
@@ -661,6 +596,7 @@ jobs:
                   }
                   return bonus;
               }
+
               static double scoreRune(Rune r, BuildSpec spec) {
                   double score = r.efficiency * 0.5;
                   String main = Rune.clean(r.mainStat);
@@ -692,9 +628,19 @@ jobs:
                   }
                   return score;
               }
+
               static boolean matchesAny(String text, String[] keys) {
-                  for (String k : keys) if (text.contains(k)) return true;
-                  return false;
+                  for (String k : keys) if (text.contains(k)) return true; return false;
+              }
+
+              public static int roleIndexForActivity(String act) {
+                  if (act.startsWith("Fárme")) return 4;
+                  if (act.startsWith("Raid")) return 6;
+                  if (act.startsWith("Necrópole")) return 7;
+                  if (act.startsWith("Gigantes") || act.startsWith("Dragão")) return 2;
+                  if (act.startsWith("Arena")) return 1;
+                  if (act.startsWith("Boss")) return 5;
+                  return 0;
               }
           }
           EOF
@@ -714,6 +660,10 @@ jobs:
 
           public class MainActivity extends Activity {
               static Set<String> equippedIds = new HashSet<>();
+              static final String[] ACTIVITIES = {
+                  "Gigantes B12", "Dragão B12", "Necrópole B10", "Raid R5",
+                  "Arena/RTA", "ToA/HoH", "Fárme Rápido", "Boss Killer"
+              };
               LinearLayout list;
               boolean showMobs, showByMob;
               String selectedMobFilter;
@@ -723,33 +673,29 @@ jobs:
                   super.onCreate(b);
                   load(this);
                   LinearLayout root = new LinearLayout(this);
-                  root.setOrientation(1);
-                  root.setPadding(32, 90, 32, 32);
-                  root.setBackgroundColor(0xFF121212);
+                  root.setOrientation(1); root.setPadding(32, 90, 32, 32); root.setBackgroundColor(0xFF121212);
                   button(root, "▶ Iniciar botão flutuante", () -> {
                       if (!Settings.canDrawOverlays(this))
                           startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
                               Uri.parse("package:" + getPackageName())));
                       else startActivityForResult(getSystemService(MediaProjectionManager.class).createScreenCaptureIntent(), 1);
                   });
-                  LinearLayout nav = new LinearLayout(this);
-                  nav.setOrientation(0);
+                  LinearLayout nav = new LinearLayout(this); nav.setOrientation(0);
                   button(nav, "Runas", () -> { showMobs = false; runes(); });
                   button(nav, "Monstros", () -> { showMobs = true; mobs(); });
                   button(nav, "Equipas", this::teams);
+                  button(nav, "Plano", this::showPlanMenu);
                   button(nav, "IA", this::ai);
                   root.addView(nav);
                   LinearLayout io = new LinearLayout(this);
                   button(io, "Exportar cópia", () -> pick(Intent.ACTION_CREATE_DOCUMENT, 2));
                   button(io, "Importar cópia", () -> pick(Intent.ACTION_OPEN_DOCUMENT, 3));
+                  button(io, "Exportar plano .txt", () -> pick(Intent.ACTION_CREATE_DOCUMENT, 4));
                   root.addView(io);
 
-                  list = new LinearLayout(this);
-                  list.setOrientation(1);
-                  ScrollView scroll = new ScrollView(this);
-                  scroll.addView(list);
-                  root.addView(scroll);
-                  setContentView(root);
+                  list = new LinearLayout(this); list.setOrientation(1);
+                  ScrollView scroll = new ScrollView(this); scroll.addView(list);
+                  root.addView(scroll); setContentView(root);
               }
 
               @Override protected void onResume() { super.onResume(); load(this); if (showMobs) mobs(); else runes(); }
@@ -760,7 +706,7 @@ jobs:
               }
 
               void backup(Uri uri, boolean save) {
-                  String[] names = {"db", "mobs", "plan", "equipped", "rules", "teams"};
+                  String[] names = {"db", "mobs", "plan", "equipped", "rules", "teams", "builds"};
                   try {
                       if (save) {
                           org.json.JSONObject all = new org.json.JSONObject();
@@ -791,7 +737,36 @@ jobs:
                   } catch (Exception e) { Toast.makeText(this, "Erro: " + e.getMessage(), Toast.LENGTH_LONG).show(); }
               }
 
+              void exportPlanTxt(Uri uri) {
+                  try (java.io.OutputStream out = getContentResolver().openOutputStream(uri, "wt")) {
+                      StringBuilder sb = new StringBuilder("PLANO DE EQUIPAS SW\n\n");
+                      android.content.SharedPreferences plan = getSharedPreferences("plan", 0);
+                      android.content.SharedPreferences db = getSharedPreferences("db", 0);
+                      Map<String, Map<String, List<String>>> byAct = new TreeMap<>();
+                      for (Map.Entry<String, ?> e : plan.getAll().entrySet()) {
+                          String id = e.getKey(); String val = String.valueOf(e.getValue());
+                          Rune r = Rune.parseAny(db.getString(id, null)); if (r == null) continue;
+                          String act = val.contains("|") ? val.substring(0, val.indexOf('|')) : "Geral";
+                          String mob = val.contains("|") ? val.substring(val.indexOf('|') + 1) : val;
+                          byAct.computeIfAbsent(act, k -> new TreeMap<>())
+                               .computeIfAbsent(mob, k -> new ArrayList<>()).add(r.shortPlan());
+                      }
+                      for (Map.Entry<String, Map<String, List<String>>> act : byAct.entrySet()) {
+                          sb.append("========== ").append(act.getKey()).append(" ==========\n");
+                          for (Map.Entry<String, List<String>> mob : act.getValue().entrySet()) {
+                              sb.append("--- ").append(mob.getKey()).append(" ---\n");
+                              List<String> lines = mob.getValue(); Collections.sort(lines);
+                              for (String l : lines) sb.append(l).append("\n");
+                          }
+                          sb.append("\n");
+                      }
+                      out.write(sb.toString().getBytes("UTF-8"));
+                      Toast.makeText(this, "Plano exportado.", Toast.LENGTH_SHORT).show();
+                  } catch (Exception e) { Toast.makeText(this, "Erro: " + e.getMessage(), Toast.LENGTH_LONG).show(); }
+              }
+
               @Override protected void onActivityResult(int req, int res, Intent data) {
+                  if (req == 4) { if (res == RESULT_OK && data != null) exportPlanTxt(data.getData()); return; }
                   if (req != 1) { if (res == RESULT_OK && data != null) backup(data.getData(), req == 2); return; }
                   if (res != RESULT_OK || data == null) return;
                   startForegroundService(new Intent(this, Overlay.class).putExtra("code", res).putExtra("data", data));
@@ -857,16 +832,7 @@ jobs:
                   card(String.format(Locale.ROOT, "Conta (~36 melhores): %.0f%% | %d runas\nRodar: %d | Guardar: %d | Equipa: %d | Vender: %d",
                       avg36, r.size(), counts[0], counts[1], counts[2], counts[3]), 0xFF888888);
 
-                  LinearLayout modeBar = new LinearLayout(this);
-                  modeBar.setOrientation(0);
-                  button(modeBar, showByMob ? "Lista geral" : "Por monstro", () -> {
-                      showByMob = !showByMob; selectedMobFilter = null; runes();
-                  });
-                  list.addView(modeBar);
-                  if (showByMob) { mobChecklist(r); return; }
-
-                  LinearLayout bar = new LinearLayout(this);
-                  bar.setOrientation(0);
+                  LinearLayout bar = new LinearLayout(this); bar.setOrientation(0);
                   for (int g = 0; g < 4; g++) {
                       int id = g;
                       button(bar, names[g] + " (" + counts[g] + ")", () -> { filter = id; runes(); });
@@ -908,46 +874,6 @@ jobs:
                   });
               }
 
-              void mobChecklist(List<Rune> all) {
-                  Map<String, List<Rune>> byMob = new TreeMap<>();
-                  for (Rune r : all) {
-                      String owner = RuneEvaluator.plannedOwners.get(r.id);
-                      if (owner == null || owner.isEmpty()) continue;
-                      String mobName = owner.contains("|") ? owner.substring(owner.indexOf('|') + 1) : owner;
-                      byMob.computeIfAbsent(mobName, k -> new ArrayList<>()).add(r);
-                  }
-                  for (String mobName : getSharedPreferences("mobs", 0).getAll().keySet())
-                      byMob.putIfAbsent(mobName, new ArrayList<>());
-                  if (selectedMobFilter != null) {
-                      button(list, "← Voltar aos mobs", () -> { selectedMobFilter = null; runes(); });
-                      List<Rune> mobRunes = byMob.getOrDefault(selectedMobFilter, Collections.emptyList());
-                      mobRunes.sort(Comparator.comparingInt(a -> a.slot));
-                      int done = 0; for (Rune r : mobRunes) if (equippedIds.contains(r.id)) done++;
-                      card(selectedMobFilter + " • " + done + "/" + mobRunes.size() + " ✓ (toca na runa para marcar)", 0xFF00ACC1);
-                      for (Rune r : mobRunes) {
-                          boolean isDone = equippedIds.contains(r.id);
-                          String txt = (isDone ? "✓ " : "☐ ") + r.summaryLine() + "\n" + r.subsInline();
-                          card(txt, isDone ? 0xFF2E7D32 : 0xFFFFCA28).setOnClickListener(v -> toggleEquipped(r));
-                      }
-                      return;
-                  }
-                  card("Escolhe um monstro para procurar e marcar runas:", 0xFFAB47BC);
-                  for (Map.Entry<String, List<Rune>> e : byMob.entrySet()) {
-                      String mobName = e.getKey(); List<Rune> mobRunes = e.getValue();
-                      int done = 0; for (Rune r : mobRunes) if (equippedIds.contains(r.id)) done++;
-                      String label = mobName + "  (" + done + "/" + mobRunes.size() + " ✓)";
-                      int color = (!mobRunes.isEmpty() && done == mobRunes.size()) ? 0xFF2E7D32 : 0xFF888888;
-                      card(label, color).setOnClickListener(v -> { selectedMobFilter = mobName; runes(); });
-                  }
-              }
-
-              void toggleEquipped(Rune r) {
-                  android.content.SharedPreferences eq = getSharedPreferences("equipped", 0);
-                  if (equippedIds.contains(r.id)) { eq.edit().remove(r.id).apply(); equippedIds.remove(r.id); }
-                  else { eq.edit().putString(r.id, "1").apply(); equippedIds.add(r.id); }
-                  runes();
-              }
-
               void mobs() {
                   list.removeAllViews();
                   Map<String, ?> m = new TreeMap<>(getSharedPreferences("mobs", 0).getAll());
@@ -956,9 +882,47 @@ jobs:
                       card(e.getKey() + " • Lv." + e.getValue(), 0xFFAB47BC);
               }
 
+              void showPlanMenu() {
+                  list.removeAllViews();
+                  card("PLANO DE EQUIPAS POR ATIVIDADE\nEscolhe a atividade:", 0xFF00ACC1);
+                  for (String act : ACTIVITIES)
+                      button(list, act, () -> showPlanForActivity(act));
+              }
+
+              void showPlanForActivity(String act) {
+                  list.removeAllViews();
+                  button(list, "← Voltar", this::showPlanMenu);
+                  card("PLANO DA EQUIPA: " + act, 0xFF00ACC1);
+                  android.content.SharedPreferences plan = getSharedPreferences("plan", 0);
+                  android.content.SharedPreferences db = getSharedPreferences("db", 0);
+                  Map<String, List<Rune>> byMob = new TreeMap<>();
+                  for (Map.Entry<String, ?> e : plan.getAll().entrySet()) {
+                      String val = String.valueOf(e.getValue());
+                      if (!val.startsWith(act + "|")) continue;
+                      String mob = val.substring(val.indexOf('|') + 1);
+                      Rune r = Rune.parseAny(db.getString(e.getKey(), null));
+                      if (r != null) byMob.computeIfAbsent(mob, k -> new ArrayList<>()).add(r);
+                  }
+                  if (byMob.isEmpty()) {
+                      card("Sem runas reservadas para " + act + ".\nVai a Equipas → escolhe " + act + " → gera e reserva.", 0xFFC62828);
+                      return;
+                  }
+                  for (Map.Entry<String, List<Rune>> e : byMob.entrySet()) {
+                      List<Rune> runes = e.getValue();
+                      runes.sort(Comparator.comparingInt(r -> r.slot));
+                      StringBuilder sb = new StringBuilder("=== " + e.getKey() + " ===\n");
+                      for (Rune r : runes) {
+                          boolean eq = equippedIds.contains(r.id);
+                          sb.append(eq ? "✓ " : "☐ ").append(r.shortPlan()).append("\n");
+                      }
+                      card(sb.toString().trim(), 0xFF2E7D32);
+                  }
+              }
+
               void teams() {
                   list.removeAllViews();
-                  for (String d : new String[]{"Gigantes", "Dragão", "Necrópole"})
+                  card("Escolhe a atividade para montar a EQUIPA completa:", 0xFFAB47BC);
+                  for (String d : ACTIVITIES)
                       button(list, "Equipa " + d, () -> team(d));
               }
 
@@ -994,7 +958,7 @@ jobs:
                   List<String> mobs = new ArrayList<>();
                   for (String n : saved.split(";")) if (!n.trim().isEmpty()) mobs.add(n.trim());
                   int[] roles = new int[mobs.size()];
-                  for (int i = 0; i < mobs.size(); i++) roles[i] = p.getInt(d + "_" + mobs.get(i), 0);
+                  for (int i = 0; i < mobs.size(); i++) roles[i] = p.getInt(d + "_" + mobs.get(i), TeamBuilder.roleIndexForActivity(d));
 
                   List<TeamBuilder.BuiltMonster> built = TeamBuilder.buildTeam(mobs, all, externalUsed, roles);
                   Map<String, String> marks = new HashMap<>();
@@ -1026,13 +990,13 @@ jobs:
                       });
                   }
                   if (!marks.isEmpty()) {
-                      button(list, "Reservar estas runas (protege de venda)", () -> {
+                      button(list, "Gerar e Reservar Plano da Equipa (protege de venda)", () -> {
                           android.content.SharedPreferences.Editor ed = plan.edit();
                           for (Map.Entry<String, ?> e : plan.getAll().entrySet())
                               if (String.valueOf(e.getValue()).startsWith(d + "|")) ed.remove(e.getKey());
                           for (Map.Entry<String, String> en : marks.entrySet()) ed.putString(en.getKey(), en.getValue());
                           ed.apply(); load(this);
-                          Toast.makeText(this, marks.size() + " runas reservadas para " + d, Toast.LENGTH_SHORT).show();
+                          Toast.makeText(this, marks.size() + " runas reservadas para a equipa " + d, Toast.LENGTH_SHORT).show();
                       });
                   }
               }
@@ -1085,12 +1049,11 @@ jobs:
           public class Overlay extends Service {
               WindowManager wm;
               LinearLayout controls;
-              Button auto, rollBtn;
+              Button auto, rollBtn, planBtn;
               TextView panel, alertBanner;
               boolean on, rollMode, busy;
-              String lastRollId = "";
+              String lastRollId = "", lastAlertKey = "";
               int lastRollLevel = -1;
-              String lastAlertKey = "";
               MediaProjection projection;
               VirtualDisplay display;
               ImageReader reader;
@@ -1137,14 +1100,11 @@ jobs:
                   wm = getSystemService(WindowManager.class);
 
                   alertBanner = new TextView(this);
-                  alertBanner.setTextColor(Color.WHITE);
-                  alertBanner.setTextSize(13);
-                  alertBanner.setPadding(24, 16, 24, 16);
-                  alertBanner.setVisibility(View.GONE);
+                  alertBanner.setTextColor(Color.WHITE); alertBanner.setTextSize(13);
+                  alertBanner.setPadding(24, 16, 24, 16); alertBanner.setVisibility(View.GONE);
                   alertBanner.setOnClickListener(v -> alertBanner.setVisibility(View.GONE));
                   WindowManager.LayoutParams bannerP = params(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-                  bannerP.y = 60;
-                  wm.addView(alertBanner, bannerP);
+                  bannerP.y = 60; wm.addView(alertBanner, bannerP);
 
                   panel = new TextView(this);
                   panel.setBackgroundColor(0xEE111111); panel.setTextColor(Color.WHITE);
@@ -1153,8 +1113,7 @@ jobs:
                   panel.setOnClickListener(v -> panel.setVisibility(View.GONE));
                   wm.addView(panel, params(Gravity.TOP | Gravity.START));
 
-                  controls = new LinearLayout(this);
-                  controls.setOrientation(LinearLayout.HORIZONTAL);
+                  controls = new LinearLayout(this); controls.setOrientation(LinearLayout.HORIZONTAL);
                   auto = new Button(this); auto.setText("AUTO"); auto.setAllCaps(false); auto.setBackgroundColor(0xFF212121);
                   auto.setOnLongClickListener(v -> { stopSelf(); return true; });
                   auto.setOnClickListener(v -> {
@@ -1186,9 +1145,46 @@ jobs:
                           rollBtn.setText("ROLL"); rollBtn.setBackgroundColor(0xFF212121);
                       }
                   });
-                  controls.addView(auto); controls.addView(rollBtn);
+                  planBtn = new Button(this); planBtn.setText("PLANO"); planBtn.setAllCaps(false); planBtn.setBackgroundColor(0xFF00ACC1);
+                  planBtn.setOnLongClickListener(v -> { stopSelf(); return true; });
+                  planBtn.setOnClickListener(v -> showInGamePlan());
+                  controls.addView(auto); controls.addView(rollBtn); controls.addView(planBtn);
                   wm.addView(controls, params(Gravity.BOTTOM | Gravity.END));
                   return START_NOT_STICKY;
+              }
+
+              void showInGamePlan() {
+                  android.content.SharedPreferences plan = getSharedPreferences("plan", 0);
+                  android.content.SharedPreferences db = getSharedPreferences("db", 0);
+                  if (plan.getAll().isEmpty()) {
+                      showBanner("Sem plano guardado. Reserva a equipa no APK primeiro.", 0xFFC62828);
+                      return;
+                  }
+                  Map<String, Map<String, List<String>>> byAct = new TreeMap<>();
+                  for (Map.Entry<String, ?> e : plan.getAll().entrySet()) {
+                      String val = String.valueOf(e.getValue());
+                      String act = val.contains("|") ? val.substring(0, val.indexOf('|')) : "Geral";
+                      String mob = val.contains("|") ? val.substring(val.indexOf('|') + 1) : val;
+                      Rune r = Rune.parseAny(db.getString(e.getKey(), null)); if (r == null) continue;
+                      byAct.computeIfAbsent(act, k -> new TreeMap<>())
+                           .computeIfAbsent(mob, k -> new ArrayList<>()).add(r.shortPlan());
+                  }
+                  StringBuilder sb = new StringBuilder("PLANO NO JOGO\n\n");
+                  int acts = 0;
+                  for (Map.Entry<String, Map<String, List<String>>> act : byAct.entrySet()) {
+                      sb.append("===== ").append(act.getKey()).append(" =====\n");
+                      int mobsShown = 0;
+                      for (Map.Entry<String, List<String>> mob : act.getValue().entrySet()) {
+                          sb.append("• ").append(mob.getKey()).append(":\n");
+                          List<String> lines = mob.getValue(); Collections.sort(lines);
+                          for (String l : lines) sb.append("  ").append(l).append("\n");
+                          if (++mobsShown >= 5) { sb.append("  ... (mais no APK)\n"); break; }
+                      }
+                      sb.append("\n");
+                      if (++acts >= 2) { sb.append("... (abre o APK para ver todas)\n"); break; }
+                  }
+                  panel.setText(sb.toString().trim() + "\n(toca para fechar)");
+                  panel.setVisibility(View.VISIBLE);
               }
 
               void notifyAlert(String title, String msg, boolean urgent) {
@@ -1196,8 +1192,7 @@ jobs:
                       NotificationManager nm = getSystemService(NotificationManager.class);
                       Notification.Builder b = new Notification.Builder(this, "alerta")
                           .setContentTitle(title).setContentText(msg)
-                          .setSmallIcon(android.R.drawable.ic_dialog_alert)
-                          .setAutoCancel(true);
+                          .setSmallIcon(android.R.drawable.ic_dialog_alert).setAutoCancel(true);
                       if (urgent) b.setVibrate(new long[]{0, 250, 120, 250});
                       nm.notify((int) (System.currentTimeMillis() % 100000), b.build());
                   } catch (Exception ignored) {}
@@ -1207,8 +1202,7 @@ jobs:
                   alertBanner.setText(msg);
                   GradientDrawable g = new GradientDrawable();
                   g.setColor(color); g.setCornerRadius(24);
-                  alertBanner.setBackground(g);
-                  alertBanner.setVisibility(View.VISIBLE);
+                  alertBanner.setBackground(g); alertBanner.setVisibility(View.VISIBLE);
                   ui.postDelayed(() -> alertBanner.setVisibility(View.GONE), 4000);
               }
 
@@ -1267,8 +1261,7 @@ jobs:
 
                   Pattern who = Pattern.compile("(?i)lv\\.?\\s*(\\d{1,2})\\s+(\\p{L}[\\p{L} '()-]+)");
                   for (Text.Line l : lines) {
-                      Rect r = l.getBoundingBox();
-                      Matcher m = who.matcher(l.getText());
+                      Rect r = l.getBoundingBox(); Matcher m = who.matcher(l.getText());
                       if (r.top < h * 0.2 && r.left < h * 0.7 && m.find()) {
                           getSharedPreferences("mobs", 0).edit().putString(m.group(2).trim(), m.group(1)).apply();
                           break;
@@ -1281,8 +1274,7 @@ jobs:
                   Rect head = null; String set = "?"; int slot = 0, level = 0;
 
                   for (Text.Line l : lines) {
-                      String t = Rune.clean(l.getText());
-                      Matcher m = title.matcher(t);
+                      String t = Rune.clean(l.getText()); Matcher m = title.matcher(t);
                       if (!m.find()) continue;
                       head = l.getBoundingBox();
                       for (String word : t.split("[^a-z]+"))
@@ -1295,17 +1287,14 @@ jobs:
                   }
                   if (head == null || slot < 1 || slot > 6) return;
 
-                  Rune r = new Rune();
-                  r.set = set; r.slot = slot; r.level = level;
+                  Rune r = new Rune(); r.set = set; r.slot = slot; r.level = level;
 
                   for (Text.Line l : lines) {
                       Rect box = l.getBoundingBox();
                       if (box.top <= head.bottom || box.top > head.bottom + h * 0.45
                           || box.left < head.centerX() - h * 0.42 || box.left > head.centerX() + h * 0.15) continue;
-                      String line = Rune.clean(l.getText());
-                      if (line.contains("set")) break;
-                      Matcher m = Rune.STAT.matcher(line);
-                      if (!m.find()) continue;
+                      String line = Rune.clean(l.getText()); if (line.contains("set")) break;
+                      Matcher m = Rune.STAT.matcher(line); if (!m.find()) continue;
                       if (box.left > head.centerX() - h * 0.27 && (r.mainStat == null || r.mainStat.isEmpty())) {
                           r.mainStat = l.getText().trim(); continue;
                       }
@@ -1375,7 +1364,7 @@ jobs:
                       String alertKey = "plan@" + r.id;
                       if (!alertKey.equals(lastAlertKey)) {
                           lastAlertKey = alertKey;
-                          showBanner("★ Runa planeada para " + owner, 0xFF00ACC1);
+                          showBanner("★ Runa da equipa: " + owner, 0xFF00ACC1);
                           notifyAlert("Runas SW — Runa da equipa", r.summaryLine() + " → " + owner, false);
                       }
                   }
@@ -1388,8 +1377,7 @@ jobs:
                           : (roll.quality == 1 ? 0xFF2E7D32 : v.color));
                       String rollTag = planned ? ("★ " + owner + " +" + r.level)
                           : (roll.summary.isEmpty() ? ("+" + r.level + " " + v.label) : ("+" + r.level + " " + roll.summary));
-                      rollBtn.setText(rollTag);
-                      rollBtn.setBackgroundColor(rollColor);
+                      rollBtn.setText(rollTag); rollBtn.setBackgroundColor(rollColor);
                   } else {
                       String autoTag = planned ? ("★ " + owner + " +" + r.level)
                           : ("+" + r.level + " " + v.label + " ~" + Math.round(r.efficiency) + "%");
